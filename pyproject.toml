@@ -9,7 +9,7 @@ description = "Mussel-Aeon-Paladin workflow for digital pathology"
 readme = "README.md"
 requires-python = ">=3.10,<3.12"
 dependencies = [
-  "gradio[oauth]>=6.0.0",
+  "gradio[oauth]>=5.49.0,<6.0.0",
   "lightning>=2.6.0",
   "loguru>=0.7.3",
   "memory-profiler>=0.61.0",
@@ -44,12 +44,10 @@ disable = [
 
 [tool.uv]
 # Override PyTorch version constraints from mussel[torch-gpu].
-# mussel pins torch<2.6 which may be too strict; we relax to >=2.0.0.
-# The override applies on ALL platforms (not just macOS) so Docker builds
-# still get torch installed.
+# Keep the CUDA 12 stack supported by Hugging Face Spaces hosts.
 override-dependencies = [
-  "torch>=2.0.0",
-  "torchvision>=0.15.0",
+  "torch>=2.0.0,<2.11",
+  "torchvision>=0.15.0,<0.26",
 ]
 
 [tool.uv.sources]
