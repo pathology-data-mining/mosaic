@@ -93,6 +93,117 @@ class TestGeneratorBehavior:
         # Verify it's a generator
         assert inspect.isgenerator(result)
 
+    @staticmethod
+    def _fresh_results(*args, **kwargs):
+        from PIL import Image
+
+        return (
+            Image.new("RGB", (100, 100), color="red"),
+            pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}),
+            pd.DataFrame(
+                {
+                    "Cancer Subtype": ["LUAD"],
+                    "Biomarker": ["TP53"],
+                    "Prob. Present": [0.85],
+                }
+            ),
+        )
+
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_single_slide_uses_current_dropdowns_over_stale_row(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        sample_files_single,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """Regression: clicking Analyze right after changing a dropdown used the
+        hidden settings row before the dropdown's update reached it, so the
+        slide was analyzed with the previous value (e.g. Tissue Site Unknown).
+        """
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_analyze.side_effect = self._fresh_results
+
+        stale_row = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs"],
+                "Site Type": ["Primary"],
+                "Sex": ["Female"],
+                "Tissue Site": ["Unknown"],  # dropdown already says Ovary
+                "Cancer Subtype": ["Unknown"],
+                "Segmentation Config": ["Biopsy"],
+                "Sample ID": ["test_slide_1"],
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_single,
+                stale_row,
+                "Metastatic",
+                "Female",
+                "Ovary",
+                "Unknown",
+                "",
+                "Resection",
+                temp_output_dir,
+            )
+        )
+
+        kwargs = mock_analyze.call_args.kwargs
+        assert kwargs["tissue_site"] == "Ovary"
+        assert kwargs["site_type"] == "Metastatic"
+        assert kwargs["seg_config"] == "Resection"
+
+    @patch("mosaic.ui.pipeline.load_all_models")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_multi_slide_keeps_per_row_settings(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_load_models,
+        sample_files_multiple,
+        mock_model_cache,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """With several slides the table is visible and editable per row, so
+        its values are used as-is rather than overwritten by the dropdowns."""
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_load_models.return_value = mock_model_cache
+        mock_analyze.side_effect = self._fresh_results
+
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs", "test_slide_2.svs", "test_slide_3.svs"],
+                "Site Type": ["Primary"] * 3,
+                "Sex": ["Male", "Female", "Male"],
+                "Tissue Site": ["Liver", "Ovary", "Lung"],
+                "Cancer Subtype": ["Unknown"] * 3,
+                "Segmentation Config": ["Biopsy"] * 3,
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_multiple,
+                settings_df,
+                "Primary",
+                "Male",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+            )
+        )
+
+        sites = sorted(c.kwargs["tissue_site"] for c in mock_analyze.call_args_list)
+        assert sites == ["Liver", "Lung", "Ovary"]
+
     @pytest.mark.parametrize("weights", ["ats", "subtype"])
     @patch("mosaic.ui.pipeline.load_all_models")
     @patch("mosaic.ui.pipeline.analyze_slide")

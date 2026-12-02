@@ -123,11 +123,13 @@ class TestAnalysisWorkflow:
         )
 
         # Call analyze_slides (generator)
+        # Dropdown values match the row: for a single slide the hidden row is
+        # always built from (and re-synced to) the dropdowns.
         gen = analyze_slides(
             sample_files_single,
             settings_df,
             "Primary",
-            "Unknown",
+            "Male",
             "Unknown",
             "Unknown",
             "",

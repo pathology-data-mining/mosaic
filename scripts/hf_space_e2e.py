@@ -248,6 +248,10 @@ def stage_analysis(page, args, slide_path: Path) -> dict:
     _select_dropdown(page, "Sex", DEFAULT_SLIDE_METADATA["sex"])
     _select_dropdown(page, "Site Type", DEFAULT_SLIDE_METADATA["site_type"])
     _select_dropdown(page, "Tissue Site", DEFAULT_SLIDE_METADATA["tissue_site"])
+    # Older deployments sync each dropdown into a hidden settings row via a
+    # server round-trip; clicking Analyze before it returns analyzes the
+    # previous value. Give the updates time to land.
+    page.wait_for_timeout(5_000)
 
     started = time.monotonic()
     page.get_by_role("button", name="Analyze").click()

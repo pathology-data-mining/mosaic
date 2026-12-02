@@ -276,6 +276,21 @@ def analyze_slides(
                 ]
             )
         settings_input = pd.DataFrame(settings, columns=SETTINGS_COLUMNS)
+    elif len(slides) == 1 and len(settings_input) == 1:
+        # With one slide the settings table (and settings-CSV upload) is hidden,
+        # so the dropdowns are the only source of settings. Each dropdown change
+        # reaches the hidden row via a server round-trip; clicking Analyze
+        # before it returns would analyze the previous value. Apply the
+        # dropdown values directly so the slide always uses what is shown.
+        settings_input = settings_input.copy()
+        for column, value in (
+            ("Site Type", site_type),
+            ("Sex", "" if sex in (None, "Unknown") else sex),
+            ("Tissue Site", tissue_site),
+            ("Cancer Subtype", cancer_subtype),
+            ("Segmentation Config", seg_config),
+        ):
+            settings_input[column] = value
 
     validated = validate_settings(
         settings_input,
