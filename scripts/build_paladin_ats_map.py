@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""Build the expanded Paladin model map with Paladin-ATS rows.
+"""Build the Paladin-ATS model map (paladin_ats_model_map.csv).
 
 Paladin-ATS models are trained jointly on many OncoTree codes, so one set of
-weights per target applies to every code it was trained on. This script keeps
-each subtype's existing target panel and adds, for every (subtype, target) the
-ATS model covers, an ``ats`` row next to the subtype-specific one:
+weights per target applies to every code it was trained on. For every
+(subtype, target) in the legacy map whose subtype is an ATS training code and
+whose target has an ATS model, this writes one row pointing at the ATS weights:
 
-    cancer_subtype,target_name,model_path,weights
-    HGSOC,TP53_ONCOGENIC,data/paladin_redo/....model.pkl,subtype
-    HGSOC,TP53_ONCOGENIC,data/paladin_ats/TP53_ONCOGENIC__q8zglbw3....pkl,ats
+    cancer_subtype,target_name,model_path
+    HGSOC,TP53_ONCOGENIC,data/paladin_ats/TP53_ONCOGENIC__q8zglbw3....pkl
 
-Subtypes that are not ATS training codes keep only subtype-specific rows, so
-``--paladin-weights ats`` falls back to them (see load_model_map).
-
-The legacy map (paladin_model_map.csv) is left untouched; the output is
-written under a new name (paladin_model_map_v2.csv) so deployments that still
-read the legacy map from the shared HF repo are unaffected.
+The legacy map (paladin_model_map.csv) stays the source of each subtype's
+panel and subtype-specific weights and is not modified. At inference
+(load_model_map with weights="ats") the ATS rows replace the weights of the
+pairs they list; everything else keeps subtype-specific weights. Re-run this
+script when the ATS models or the legacy panels change to add ATS weights for
+new pairs; until then new legacy targets simply use subtype weights.
 
 Usage:
-    # Build data/paladin_model_map_v2.csv
+    # Build data/paladin_ats_model_map.csv
     python scripts/build_paladin_ats_map.py \\
         --ats-csv /gpfs/cdsi_ess/boehmk/paladin-ats/results/paladin_ats_models.csv
 
-    # Also upload the referenced ATS weights + the v2 map to the HF model repo
+    # Also upload the referenced ATS weights + the map to the HF model repo
     # (idempotent: files already in the repo are skipped)
     python scripts/build_paladin_ats_map.py --ats-csv ... --upload
 """
@@ -34,10 +33,10 @@ from pathlib import Path
 
 MOSAIC_ROOT = Path(__file__).resolve().parent.parent
 LEGACY_MAP = MOSAIC_ROOT / "data" / "paladin_model_map.csv"
-OUTPUT_MAP = MOSAIC_ROOT / "data" / "paladin_model_map_v2.csv"
+OUTPUT_MAP = MOSAIC_ROOT / "data" / "paladin_ats_model_map.csv"
 HF_REPO_ID = "PDM-Group/paladin-aeon-models"
 ATS_REPO_DIR = "paladin_ats"
-FIELDS = ["cancer_subtype", "target_name", "model_path", "weights"]
+FIELDS = ["cancer_subtype", "target_name", "model_path"]
 
 
 def load_ats_models(ats_csv: Path) -> dict[str, dict]:
@@ -53,26 +52,23 @@ def load_ats_models(ats_csv: Path) -> dict[str, dict]:
 
 
 def build_rows(legacy_map: Path, ats_models: dict[str, dict]) -> list[dict]:
-    """Subtype-specific rows from the legacy map plus ATS rows for its panels."""
+    """ATS rows for every legacy (subtype, target) the ATS models cover."""
     rows = []
     with legacy_map.open() as fp:
         for row in csv.DictReader(fp):
-            rows.append({**{k: row[k] for k in FIELDS[:3]}, "weights": "subtype"})
-
-    ats_rows = []
-    for row in rows:
-        ats = ats_models.get(row["target_name"])
-        if ats is None or row["cancer_subtype"] not in ats["codes"]:
-            continue
-        ats_rows.append(
-            {
-                "cancer_subtype": row["cancer_subtype"],
-                "target_name": row["target_name"],
-                "model_path": (f"data/{ATS_REPO_DIR}/{Path(ats['weights_path']).name}"),
-                "weights": "ats",
-            }
-        )
-    return rows + ats_rows
+            ats = ats_models.get(row["target_name"])
+            if ats is None or row["cancer_subtype"] not in ats["codes"]:
+                continue
+            rows.append(
+                {
+                    "cancer_subtype": row["cancer_subtype"],
+                    "target_name": row["target_name"],
+                    "model_path": (
+                        f"data/{ATS_REPO_DIR}/{Path(ats['weights_path']).name}"
+                    ),
+                }
+            )
+    return rows
 
 
 def write_map(rows: list[dict], output: Path) -> None:
@@ -89,9 +85,7 @@ def upload(rows: list[dict], ats_models: dict[str, dict], output: Path) -> None:
     api = HfApi(token=os.environ.get("HF_TOKEN"))
     existing = set(api.list_repo_files(HF_REPO_ID, repo_type="model"))
     by_name = {Path(m["weights_path"]).name: m for m in ats_models.values()}
-    needed = sorted(
-        {r["model_path"].removeprefix("data/") for r in rows if r["weights"] == "ats"}
-    )
+    needed = sorted({r["model_path"].removeprefix("data/") for r in rows})
     missing = [p for p in needed if p not in existing]
     print(
         f"ATS weights referenced: {len(needed)}; already in repo: "
@@ -122,7 +116,7 @@ def upload(rows: list[dict], ats_models: dict[str, dict], output: Path) -> None:
         path_in_repo=output.name,
         repo_id=HF_REPO_ID,
         repo_type="model",
-        commit_message=f"Add {output.name} (subtype-specific + Paladin-ATS rows)",
+        commit_message=f"Add {output.name} (Paladin-ATS weights per subtype/target)",
     )
     print(f"Uploaded {output.name}")
 
@@ -139,10 +133,14 @@ def main() -> None:
     rows = build_rows(args.legacy_map, ats_models)
     write_map(rows, args.output)
 
-    n_ats = sum(r["weights"] == "ats" for r in rows)
-    subtypes = {r["cancer_subtype"] for r in rows}
-    ats_subtypes = {r["cancer_subtype"] for r in rows if r["weights"] == "ats"}
-    print(f"Wrote {args.output}: {len(rows) - n_ats} subtype rows, {n_ats} ats rows")
+    with args.legacy_map.open() as fp:
+        legacy = list(csv.DictReader(fp))
+    subtypes = {r["cancer_subtype"] for r in legacy}
+    ats_subtypes = {r["cancer_subtype"] for r in rows}
+    print(
+        f"Wrote {args.output}: ATS weights for {len(rows)} of {len(legacy)} "
+        f"(subtype, target) pairs"
+    )
     print(
         f"Subtypes with ATS weights: {len(ats_subtypes)}/{len(subtypes)}; "
         f"subtype-only: {sorted(subtypes - ats_subtypes)}"

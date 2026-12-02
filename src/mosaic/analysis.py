@@ -20,7 +20,7 @@ from mussel.utils.segment import draw_slide_mask
 from mussel.cli.tessellate import BiopsySegConfig, ResectionSegConfig, TcgaSegConfig
 from loguru import logger
 from mosaic.inference import run_aeon, run_paladin
-from mosaic.data_directory import get_data_directory, get_paladin_model_map_path
+from mosaic.data_directory import get_data_directory
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 from mosaic.telemetry import extract_user_info
 
@@ -292,7 +292,7 @@ def _run_paladin_inference(
     data_dir = get_data_directory()
     paladin_results = run_paladin(
         features=features,
-        model_map_path=str(get_paladin_model_map_path(data_dir)),
+        model_map_path=str(data_dir / "paladin_model_map.csv"),
         aeon_results=aeon_results,
         metastatic=(site_type == "Metastatic"),
         batch_size=8,
@@ -636,7 +636,7 @@ def _run_paladin_inference_with_models(
 
     metastatic = site_type == "Metastatic"
     data_dir = get_data_directory()
-    model_map_path = str(get_paladin_model_map_path(data_dir))
+    model_map_path = str(data_dir / "paladin_model_map.csv")
 
     # Use appropriate batch size based on GPU type
     if IS_T4_GPU:

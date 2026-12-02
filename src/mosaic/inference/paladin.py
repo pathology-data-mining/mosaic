@@ -21,6 +21,7 @@ from loguru import logger
 from torch.utils.data import DataLoader
 
 from mosaic.inference.data import SiteType, TileFeatureTensorDataset
+from mosaic.data_directory import PALADIN_ATS_MODEL_MAP
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS
 
 # Constants
@@ -42,10 +43,11 @@ def load_model_map(
     A dict is returned, mapping each cancer_subtype to a table mapping a
     target to the pathname for the model that predicts it.
 
-    The map may have a ``weights`` column ("ats" or "subtype"); rows without
-    one are subtype-specific. With ``weights="ats"`` the ATS model is used for
-    each (subtype, target) that has one and the subtype-specific model
-    otherwise; with ``weights="subtype"`` only subtype-specific models are used.
+    ``model_map_path`` (paladin_model_map.csv) defines each subtype's targets
+    and their subtype-specific weights. With ``weights="ats"``, the Paladin-ATS
+    map stored next to it (paladin_ats_model_map.csv) replaces the weights of
+    every (subtype, target) it lists; targets it doesn't list keep their
+    subtype-specific weights, and it never adds targets to a panel.
 
     Args:
         model_map_path: Path to the CSV file containing the model map
@@ -58,25 +60,27 @@ def load_model_map(
         raise ValueError(
             f"Unknown Paladin weights {weights!r}; expected one of {PALADIN_WEIGHTS}"
         )
-    subtype_models = defaultdict(dict)
-    ats_models = defaultdict(dict)
+    models = defaultdict(dict)
     with Path(model_map_path).open() as fp:
         rdr = csv.DictReader(fp)
         for row in rdr:
             cancer_subtype = row["cancer_subtype"]
             target = row["target_name"]
             model = row["model_path"]
-            if (row.get("weights") or "subtype") == "ats":
-                ats_models[cancer_subtype][target] = model
-            else:
-                subtype_models[cancer_subtype][target] = model
+            models[cancer_subtype][target] = model
 
-    models = defaultdict(dict)
-    for cancer_subtype, targets in subtype_models.items():
-        models[cancer_subtype].update(targets)
     if weights == "ats":
-        for cancer_subtype, targets in ats_models.items():
-            models[cancer_subtype].update(targets)
+        ats_map_path = Path(model_map_path).parent / PALADIN_ATS_MODEL_MAP
+        if not ats_map_path.exists():
+            logger.warning(
+                f"No Paladin-ATS map at {ats_map_path}; using subtype-specific weights"
+            )
+            return models
+        with ats_map_path.open() as fp:
+            for row in csv.DictReader(fp):
+                panel = models.get(row["cancer_subtype"])
+                if panel is not None and row["target_name"] in panel:
+                    panel[row["target_name"]] = row["model_path"]
     return models
 
 

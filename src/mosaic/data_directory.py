@@ -51,25 +51,11 @@ def set_data_directory(path):
     os.environ["MOSAIC_DATA_DIR"] = str(_MODEL_DATA_DIR)
 
 
-# The expanded map (subtype-specific + Paladin-ATS rows, with a `weights`
-# column) has its own name so deployments still reading the legacy map from
-# the shared HF model repo never pick up the extra rows.
-PALADIN_MODEL_MAP = "paladin_model_map_v2.csv"
-LEGACY_PALADIN_MODEL_MAP = "paladin_model_map.csv"
-
-
-def get_paladin_model_map_path(data_dir=None):
-    """Return the Paladin model map in ``data_dir``, preferring the expanded map.
-
-    Args:
-        data_dir: Directory to look in (default: get_data_directory())
-
-    Returns:
-        Path: The expanded map if present, otherwise the legacy map
-    """
-    data_dir = Path(data_dir) if data_dir is not None else get_data_directory()
-    expanded = data_dir / PALADIN_MODEL_MAP
-    return expanded if expanded.exists() else data_dir / LEGACY_PALADIN_MODEL_MAP
+# Paladin-ATS weights: one row per (cancer subtype, target) the ATS models
+# cover, stored next to paladin_model_map.csv. The legacy map stays the single
+# source of each subtype's target panel and subtype-specific weights; the ATS
+# map only swaps in other weights for (subtype, target) pairs it lists.
+PALADIN_ATS_MODEL_MAP = "paladin_ats_model_map.csv"
 
 
 # Global variable to store the TCGA cache directory path

@@ -9,7 +9,7 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 from loguru import logger
 
-from mosaic.data_directory import get_paladin_model_map_path, set_data_directory
+from mosaic.data_directory import set_data_directory
 from mosaic.ui.pipeline import set_cancer_subtype_maps
 from mosaic.ui.utils import get_oncotree_code_name
 
@@ -48,7 +48,7 @@ def download_metadata():
     # Set the data directory for other modules to use
     set_data_directory(str(cache_dir))
 
-    model_map = pd.read_csv(get_paladin_model_map_path(cache_dir))
+    model_map = pd.read_csv(Path(cache_dir) / "paladin_model_map.csv")
     cancer_subtypes = model_map["cancer_subtype"].unique().tolist()
     cancer_subtype_name_map = {"Unknown": "UNK"}
     cancer_subtype_name_map.update(
@@ -104,18 +104,25 @@ def download_core_models():
     logger.info("✓ Core models downloaded successfully")
 
 
-def download_paladin_models():
-    """Download all Paladin models.
+def download_paladin_models(include_all: bool = False):
+    """Download Paladin models.
 
     Lower priority models downloaded after core models.
     Excludes optimus.pkl since we download Optimus from bioptimus/H-optimus-0 instead.
+
+    Args:
+        include_all: Also download the paladin_redo/ and Paladin-ATS
+            (paladin_ats/) models (~30 GB more). Used by the CLI so a full
+            download leaves a complete cache for --skip-model-download and
+            offline runs. The web app leaves them to on-demand download.
     """
-    logger.info("📦 Downloading all Paladin models...")
+    logger.info("📦 Downloading Paladin models...")
+    allow_patterns = ["paladin/*.pkl"]
+    if include_all:
+        allow_patterns += ["paladin_redo/*.pkl", "paladin_ats/*.pkl"]
     cache_dir = snapshot_download(
         repo_id="PDM-Group/paladin-aeon-models",
-        allow_patterns=[
-            "paladin/*.pkl",  # All Paladin model files in paladin/ subdirectory
-        ],
+        allow_patterns=allow_patterns,
     )
     # Update data directory to ensure models are found
     set_data_directory(str(cache_dir))
@@ -132,5 +139,5 @@ def download_and_process_models():
     """
     result = download_metadata()
     download_core_models()
-    download_paladin_models()
+    download_paladin_models(include_all=True)
     return result
