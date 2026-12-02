@@ -93,6 +93,76 @@ class TestGeneratorBehavior:
         # Verify it's a generator
         assert inspect.isgenerator(result)
 
+    @pytest.mark.parametrize("weights", ["ats", "subtype"])
+    @patch("mosaic.ui.pipeline.load_all_models")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_paladin_weights_reach_analyze_slide(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_load_models,
+        weights,
+        sample_files_multiple,
+        mock_analyze_slide_results,
+        mock_model_cache,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """The Paladin weights chosen in the UI are used for every slide."""
+        cancer_subtype_name_map, reversed_map, cancer_subtypes = (
+            mock_cancer_subtype_maps
+        )
+        set_cancer_subtype_maps(cancer_subtype_name_map, reversed_map, cancer_subtypes)
+        mock_create_dir.return_value = temp_output_dir
+        mock_load_models.return_value = mock_model_cache
+
+        def fresh_results(*args, **kwargs):
+            from PIL import Image
+
+            return (
+                Image.new("RGB", (100, 100), color="red"),
+                pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}),
+                pd.DataFrame(
+                    {
+                        "Cancer Subtype": ["LUAD"],
+                        "Biomarker": ["TP53"],
+                        "Prob. Present": [0.85],
+                    }
+                ),
+            )
+
+        mock_analyze.side_effect = fresh_results
+
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs", "test_slide_2.svs", "test_slide_3.svs"],
+                "Site Type": ["Primary"] * 3,
+                "Sex": ["Male"] * 3,
+                "Tissue Site": ["Unknown"] * 3,
+                "Cancer Subtype": ["Unknown"] * 3,
+                "Segmentation Config": ["Biopsy"] * 3,
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_multiple,
+                settings_df,
+                "Primary",
+                "Unknown",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+                paladin_weights=weights,
+            )
+        )
+
+        assert mock_analyze.call_count == 3
+        for call in mock_analyze.call_args_list:
+            assert call.kwargs["paladin_weights"] == weights
+
     @patch("mosaic.ui.pipeline.load_all_models")
     @patch("mosaic.ui.pipeline.analyze_slide")
     @patch("mosaic.ui.app.create_user_directory")

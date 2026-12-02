@@ -96,6 +96,47 @@ class TestArgumentParsing:
         assert mock_load_models.called
 
 
+class TestPaladinWeightsFlag:
+    """--paladin-weights selects ATS (default) or subtype-specific weights."""
+
+    def test_default_is_ats(self):
+        from mosaic.cli.args import build_parser
+
+        args = build_parser().parse_args(["--slide-path", "x.svs"])
+        assert args.paladin_weights == "ats"
+
+    def test_subtype_accepted(self):
+        from mosaic.cli.args import build_parser
+
+        args = build_parser().parse_args(["--paladin-weights", "subtype"])
+        assert args.paladin_weights == "subtype"
+
+    def test_invalid_value_rejected(self):
+        from mosaic.cli.args import build_parser
+
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["--paladin-weights", "pan"])
+
+    @patch("mosaic.cli.runners.Path.mkdir")
+    @patch("mosaic.cli.runners.analyze_slide")
+    @patch("mosaic.gradio_app.download_and_process_models")
+    def test_single_slide_passes_weights(
+        self, mock_download, mock_analyze, mock_mkdir, cli_args_single
+    ):
+        mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
+        mock_analyze.return_value = (None, None, None)
+        cli_args_single.paladin_weights = "subtype"
+
+        with patch(
+            "mosaic.gradio_app.ArgumentParser.parse_args", return_value=cli_args_single
+        ):
+            from mosaic.gradio_app import main
+
+            main()
+
+        assert mock_analyze.call_args.kwargs["paladin_weights"] == "subtype"
+
+
 class TestSingleSlideMode:
     """Test single-slide processing mode."""
 

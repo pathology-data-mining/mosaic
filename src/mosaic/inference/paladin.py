@@ -21,6 +21,7 @@ from loguru import logger
 from torch.utils.data import DataLoader
 
 from mosaic.inference.data import SiteType, TileFeatureTensorDataset
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS
 
 # Constants
 BATCH_SIZE = 8
@@ -33,26 +34,49 @@ class UsageError(Exception):
     pass
 
 
-def load_model_map(model_map_path: str) -> dict[Any, Any]:
+def load_model_map(
+    model_map_path: str, weights: str = DEFAULT_PALADIN_WEIGHTS
+) -> dict[Any, Any]:
     """Load the table mapping cancer subtypes and targets to Paladin models.
 
     A dict is returned, mapping each cancer_subtype to a table mapping a
     target to the pathname for the model that predicts it.
 
+    The map may have a ``weights`` column ("ats" or "subtype"); rows without
+    one are subtype-specific. With ``weights="ats"`` the ATS model is used for
+    each (subtype, target) that has one and the subtype-specific model
+    otherwise; with ``weights="subtype"`` only subtype-specific models are used.
+
     Args:
         model_map_path: Path to the CSV file containing the model map
+        weights: "ats" (default) or "subtype"
 
     Returns:
         Dictionary mapping cancer subtypes to their target-specific models
     """
-    models = defaultdict(dict)
+    if weights not in PALADIN_WEIGHTS:
+        raise ValueError(
+            f"Unknown Paladin weights {weights!r}; expected one of {PALADIN_WEIGHTS}"
+        )
+    subtype_models = defaultdict(dict)
+    ats_models = defaultdict(dict)
     with Path(model_map_path).open() as fp:
         rdr = csv.DictReader(fp)
         for row in rdr:
             cancer_subtype = row["cancer_subtype"]
             target = row["target_name"]
             model = row["model_path"]
-            models[cancer_subtype][target] = model
+            if (row.get("weights") or "subtype") == "ats":
+                ats_models[cancer_subtype][target] = model
+            else:
+                subtype_models[cancer_subtype][target] = model
+
+    models = defaultdict(dict)
+    for cancer_subtype, targets in subtype_models.items():
+        models[cancer_subtype].update(targets)
+    if weights == "ats":
+        for cancer_subtype, targets in ats_models.items():
+            models[cancer_subtype].update(targets)
     return models
 
 
@@ -193,6 +217,7 @@ def run(
     batch_size: int = BATCH_SIZE,
     num_workers: int = NUM_WORKERS,
     use_cpu: bool = False,
+    paladin_weights: str = DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run Paladin inference for biomarker prediction on a single slide.
 
@@ -207,6 +232,7 @@ def run(
         model_path: Path to a single Paladin model (alternative to model_map_path)
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
+        paladin_weights: "ats" (default) or "subtype"; see load_model_map
         num_workers: Number of workers for data loading
         use_cpu: Force CPU usage instead of GPU
 
@@ -252,7 +278,7 @@ def run(
             )
 
     elif model_map_path:
-        model_map = load_model_map(model_map_path)
+        model_map = load_model_map(model_map_path, weights=paladin_weights)
         for cancer_subtype in target_cancer_subtypes:
             if cancer_subtype not in model_map:
                 logger.warning(f"Warning: no models found for {cancer_subtype}")
@@ -316,6 +342,7 @@ def run_with_models(
     metastatic: bool = False,
     batch_size: int = BATCH_SIZE,
     num_workers: int = NUM_WORKERS,
+    paladin_weights: str = DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run Paladin inference using pre-loaded models from ModelCache (for batch processing).
 
@@ -331,6 +358,7 @@ def run_with_models(
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
         num_workers: Number of workers for data loading
+        paladin_weights: "ats" (default) or "subtype"; see load_model_map
 
     Returns:
         DataFrame with columns: Cancer Subtype, Target, Score
@@ -361,7 +389,7 @@ def run_with_models(
     results = []
 
     if model_map_path:
-        model_map = load_model_map(model_map_path)
+        model_map = load_model_map(model_map_path, weights=paladin_weights)
         for cancer_subtype in target_cancer_subtypes:
             if cancer_subtype not in model_map:
                 logger.warning(f"Warning: no models found for {cancer_subtype}")
@@ -484,6 +512,13 @@ def parse_args():
         help="Number of workers for data loading",
     )
     parser.add_argument("--use-cpu", action="store_true", help="Use CPU")
+    parser.add_argument(
+        "--paladin-weights",
+        choices=PALADIN_WEIGHTS,
+        default=DEFAULT_PALADIN_WEIGHTS,
+        help="Paladin weights from the model map: pan-cancer ATS (default) or "
+        "subtype-specific",
+    )
     opt = parser.parse_args()
 
     if opt.cancer_subtype_codes and opt.aeon_predictions_path:
@@ -518,6 +553,7 @@ def main():
         batch_size=opt.batch_size,
         num_workers=opt.num_workers,
         use_cpu=opt.use_cpu,
+        paladin_weights=opt.paladin_weights,
     )
     df.to_csv(opt.output_path, index=False)
     logger.info(f"Wrote {opt.output_path}")

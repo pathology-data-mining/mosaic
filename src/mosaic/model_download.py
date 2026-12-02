@@ -9,7 +9,7 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 from loguru import logger
 
-from mosaic.data_directory import set_data_directory
+from mosaic.data_directory import get_paladin_model_map_path, set_data_directory
 from mosaic.ui.pipeline import set_cancer_subtype_maps
 from mosaic.ui.utils import get_oncotree_code_name
 
@@ -48,7 +48,7 @@ def download_metadata():
     # Set the data directory for other modules to use
     set_data_directory(str(cache_dir))
 
-    model_map = pd.read_csv(Path(cache_dir) / "paladin_model_map.csv")
+    model_map = pd.read_csv(get_paladin_model_map_path(cache_dir))
     cancer_subtypes = model_map["cancer_subtype"].unique().tolist()
     cancer_subtype_name_map = {"Unknown": "UNK"}
     cancer_subtype_name_map.update(

@@ -34,6 +34,7 @@ from mosaic.ui.utils import (
     SETTINGS_COLUMNS,
 )
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 from mosaic.tcga import (
     download_results_from_hf,
     fetch_slide,
@@ -449,6 +450,17 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     label="Segmentation Config",
                     value="Biopsy",
                     info="Biopsy: small samples | Resection: surgical specimens | TCGA: TCGA-compatible slides",
+                )
+                paladin_weights_radio = gr.Radio(
+                    choices=[
+                        ("Pan-cancer (Paladin-ATS)", "ats"),
+                        ("Subtype-specific", "subtype"),
+                    ],
+                    value=DEFAULT_PALADIN_WEIGHTS,
+                    label="Paladin Biomarker Weights",
+                    info="Pan-cancer: models trained jointly across cancer types "
+                    "(subtypes they don't cover use subtype-specific models) | "
+                    "Subtype-specific: one model per cancer subtype",
                 )
                 with gr.Row():
                     settings_input = gr.Dataframe(
@@ -1120,6 +1132,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             user_dir,
             slide_ids,
             session_id,
+            paladin_weights=DEFAULT_PALADIN_WEIGHTS,
             progress=gr.Progress(track_tqdm=True),
             request: gr.Request = None,
             profile: Optional[gr.OAuthProfile] = None,
@@ -1167,6 +1180,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 user_dir,
                 slide_ids=slide_ids,
                 session_id=session_id,
+                paladin_weights=paladin_weights,
                 progress=progress,
                 request=request,
                 profile=profile,
@@ -1188,6 +1202,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 user_dir_state,
                 slide_ids_state,
                 session_id_input,
+                paladin_weights_radio,
             ],
             outputs=[
                 settings_input,

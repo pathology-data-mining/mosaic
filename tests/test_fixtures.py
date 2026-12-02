@@ -278,6 +278,7 @@ def cli_args_single():
         ihc_subtype="",
         segmentation_config="Biopsy",
         num_workers=4,
+        paladin_weights="ats",
     )
 
 
@@ -301,6 +302,7 @@ def cli_args_batch(sample_csv_valid):
         ihc_subtype="",
         segmentation_config="Biopsy",
         num_workers=4,
+        paladin_weights="ats",
     )
 
 

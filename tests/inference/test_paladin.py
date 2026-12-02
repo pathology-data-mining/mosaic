@@ -63,6 +63,68 @@ class TestLoadModelMap:
         model_map = load_model_map(temp_model_map_csv)
         assert len(model_map["LUAD"]) == 2
 
+    def test_map_without_weights_column_is_subtype_specific(self, temp_model_map_csv):
+        """Legacy maps (no weights column) load identically for both modes."""
+        for weights in ("ats", "subtype"):
+            model_map = load_model_map(temp_model_map_csv, weights=weights)
+            assert model_map["LUAD"]["EGFR"] == "/path/to/luad_egfr.pkl"
+
+
+class TestLoadModelMapWeights:
+    """load_model_map with a weights column (subtype-specific vs ATS)."""
+
+    @pytest.fixture
+    def weighted_map_csv(self, tmp_path):
+        path = tmp_path / "map.csv"
+        rows = [
+            ["cancer_subtype", "target_name", "model_path", "weights"],
+            ["LUAD", "EGFR", "sub/luad_egfr.pkl", "subtype"],
+            ["LUAD", "EGFR", "ats/egfr.pkl", "ats"],
+            ["LUAD", "KRAS", "sub/luad_kras.pkl", "subtype"],
+            ["LUAD", "KRAS", "ats/kras.pkl", "ats"],
+            # Subtype without ATS coverage: ATS mode falls back to subtype weights
+            ["GB", "IDH1", "sub/gb_idh1.pkl", "subtype"],
+        ]
+        with path.open("w", newline="") as f:
+            csv.writer(f).writerows(rows)
+        return str(path)
+
+    def test_default_is_ats(self, weighted_map_csv):
+        model_map = load_model_map(weighted_map_csv)
+        assert model_map["LUAD"] == {"EGFR": "ats/egfr.pkl", "KRAS": "ats/kras.pkl"}
+
+    def test_subtype_mode_uses_subtype_weights(self, weighted_map_csv):
+        model_map = load_model_map(weighted_map_csv, weights="subtype")
+        assert model_map["LUAD"] == {
+            "EGFR": "sub/luad_egfr.pkl",
+            "KRAS": "sub/luad_kras.pkl",
+        }
+
+    def test_ats_falls_back_to_subtype_weights(self, weighted_map_csv):
+        model_map = load_model_map(weighted_map_csv, weights="ats")
+        assert model_map["GB"] == {"IDH1": "sub/gb_idh1.pkl"}
+
+    def test_row_order_does_not_matter(self, tmp_path):
+        path = tmp_path / "map.csv"
+        with path.open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [
+                    ["cancer_subtype", "target_name", "model_path", "weights"],
+                    ["LUAD", "EGFR", "ats/egfr.pkl", "ats"],
+                    ["LUAD", "EGFR", "sub/luad_egfr.pkl", "subtype"],
+                ]
+            )
+        assert load_model_map(str(path), weights="ats")["LUAD"]["EGFR"] == (
+            "ats/egfr.pkl"
+        )
+        assert load_model_map(str(path), weights="subtype")["LUAD"]["EGFR"] == (
+            "sub/luad_egfr.pkl"
+        )
+
+    def test_invalid_weights_rejected(self, weighted_map_csv):
+        with pytest.raises(ValueError, match="weights"):
+            load_model_map(weighted_map_csv, weights="pan")
+
 
 class TestLoadAeonScores:
     """Test load_aeon_scores function."""

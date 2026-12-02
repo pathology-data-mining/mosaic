@@ -4,7 +4,12 @@ from argparse import ArgumentParser
 
 from mosaic import __version__
 from mosaic.build_info import format_version_string
-from mosaic.settings import IHC_SUBTYPES, SEX_OPTIONS
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    IHC_SUBTYPES,
+    PALADIN_WEIGHTS,
+    SEX_OPTIONS,
+)
 
 
 def build_parser() -> ArgumentParser:
@@ -87,6 +92,14 @@ def build_parser() -> ArgumentParser:
         type=int,
         default=4,
         help="Number of workers for feature extraction",
+    )
+    parser.add_argument(
+        "--paladin-weights",
+        choices=PALADIN_WEIGHTS,
+        default=DEFAULT_PALADIN_WEIGHTS,
+        help="Paladin biomarker weights: 'ats' (pan-cancer Paladin-ATS models, "
+        "default; subtypes without an ATS model use subtype-specific weights) "
+        "or 'subtype' (subtype-specific models only)",
     )
     parser.add_argument(
         "--skip-model-download",

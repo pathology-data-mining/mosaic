@@ -888,6 +888,15 @@ class TestAnalysisResultsCache:
         assert hash1 != hash3
         assert hash2 != hash3
 
+    def test_settings_hash_varies_with_paladin_weights(self):
+        """Cached results from one set of Paladin weights must not be reused
+        for the other."""
+        args = ({"threshold": 0.5}, "Primary", "Male", "Breast", "BRCA", None)
+        ats = compute_settings_hash(*args, paladin_weights="ats")
+        subtype = compute_settings_hash(*args, paladin_weights="subtype")
+        assert ats != subtype
+        assert compute_settings_hash(*args) == ats  # default is ATS
+
     def test_save_with_none_components(self, tmp_path):
         """Test saving with None components skips those files."""
         file_uuid = "none-components-uuid"

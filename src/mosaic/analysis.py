@@ -20,7 +20,8 @@ from mussel.utils.segment import draw_slide_mask
 from mussel.cli.tessellate import BiopsySegConfig, ResectionSegConfig, TcgaSegConfig
 from loguru import logger
 from mosaic.inference import run_aeon, run_paladin
-from mosaic.data_directory import get_data_directory
+from mosaic.data_directory import get_data_directory, get_paladin_model_map_path
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 from mosaic.telemetry import extract_user_info
 
 # Import centralized hardware detection
@@ -256,7 +257,12 @@ def _run_aeon_inference(
 
 
 def _run_paladin_inference(
-    features, aeon_results, site_type, num_workers, timings=None
+    features,
+    aeon_results,
+    site_type,
+    num_workers,
+    timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run Paladin biomarker inference on GPU.
 
@@ -266,6 +272,7 @@ def _run_paladin_inference(
         site_type: Site type ("Primary" or "Metastatic")
         num_workers: Number of worker processes
         timings: Optional dict to populate with timing data
+        paladin_weights: "ats" (default) or "subtype" Paladin weights
 
     Returns:
         Paladin results DataFrame
@@ -285,12 +292,13 @@ def _run_paladin_inference(
     data_dir = get_data_directory()
     paladin_results = run_paladin(
         features=features,
-        model_map_path=str(data_dir / "paladin_model_map.csv"),
+        model_map_path=str(get_paladin_model_map_path(data_dir)),
         aeon_results=aeon_results,
         metastatic=(site_type == "Metastatic"),
         batch_size=8,
         num_workers=num_workers,
         use_cpu=False,
+        paladin_weights=paladin_weights,
     )
     duration_sec = time_module.time() - start_time
 
@@ -339,6 +347,7 @@ def _run_inference_pipeline_free(
     num_workers,
     progress,
     timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run inference pipeline with 60s GPU limit (for free users)."""
     return _run_inference_pipeline_impl(
@@ -353,6 +362,7 @@ def _run_inference_pipeline_free(
         num_workers,
         progress,
         timings=timings,
+        paladin_weights=paladin_weights,
     )
 
 
@@ -369,6 +379,7 @@ def _run_inference_pipeline_pro(
     num_workers,
     progress,
     timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run inference pipeline with 300s GPU limit (for PRO users)."""
     return _run_inference_pipeline_impl(
@@ -383,6 +394,7 @@ def _run_inference_pipeline_pro(
         num_workers,
         progress,
         timings=timings,
+        paladin_weights=paladin_weights,
     )
 
 
@@ -398,6 +410,7 @@ def _run_inference_pipeline_impl(
     num_workers,
     progress,
     timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run complete inference pipeline using model cache.
 
@@ -507,7 +520,13 @@ def _run_inference_pipeline_impl(
 
         progress(0.95, desc="Running Paladin for biomarker inference")
         paladin_results = _run_paladin_inference_with_models(
-            features, aeon_results, site_type, model_cache, num_workers, timings=timings
+            features,
+            aeon_results,
+            site_type,
+            model_cache,
+            num_workers,
+            timings=timings,
+            paladin_weights=paladin_weights,
         )
 
         aeon_results.set_index("Cancer Subtype", inplace=True)
@@ -592,7 +611,13 @@ def _run_aeon_inference_with_model(
 
 
 def _run_paladin_inference_with_models(
-    features, aeon_results, site_type, model_cache, num_workers, timings=None
+    features,
+    aeon_results,
+    site_type,
+    model_cache,
+    num_workers,
+    timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run Paladin inference using pre-loaded models from cache (for batch processing).
 
@@ -611,7 +636,7 @@ def _run_paladin_inference_with_models(
 
     metastatic = site_type == "Metastatic"
     data_dir = get_data_directory()
-    model_map_path = str(data_dir / "paladin_model_map.csv")
+    model_map_path = str(get_paladin_model_map_path(data_dir))
 
     # Use appropriate batch size based on GPU type
     if IS_T4_GPU:
@@ -630,6 +655,7 @@ def _run_paladin_inference_with_models(
         metastatic=metastatic,
         batch_size=batch_size,
         num_workers=num_workers,
+        paladin_weights=paladin_weights,
     )
     duration_sec = time_module.time() - start_time
 
@@ -658,6 +684,7 @@ def _run_inference_pipeline_with_models(
     num_workers,
     progress,
     timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run complete inference pipeline using pre-loaded models (for batch processing).
 
@@ -758,7 +785,13 @@ def _run_inference_pipeline_with_models(
     # Step 5: Run Paladin inference with pre-loaded models
     progress(0.95, desc="Running Paladin for biomarker inference")
     paladin_results = _run_paladin_inference_with_models(
-        features, aeon_results, site_type, model_cache, num_workers, timings=timings
+        features,
+        aeon_results,
+        site_type,
+        model_cache,
+        num_workers,
+        timings=timings,
+        paladin_weights=paladin_weights,
     )
 
     aeon_results.set_index("Cancer Subtype", inplace=True)
@@ -902,6 +935,7 @@ def run_inference_from_features(
     num_workers,
     progress,
     timings=None,
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Run Aeon + Paladin inference on pre-extracted Optimus features.
 
@@ -951,7 +985,13 @@ def run_inference_from_features(
 
     progress(0.95, desc="Running Paladin for biomarker inference")
     paladin_results = _run_paladin_inference_with_models(
-        features, aeon_results, site_type, model_cache, num_workers, timings=timings
+        features,
+        aeon_results,
+        site_type,
+        model_cache,
+        num_workers,
+        timings=timings,
+        paladin_weights=paladin_weights,
     )
     aeon_results.set_index("Cancer Subtype", inplace=True)
     return aeon_results, paladin_results
@@ -974,6 +1014,7 @@ def analyze_slide(
     session_hash=None,
     profile=None,
     session_id: str = "",
+    paladin_weights=DEFAULT_PALADIN_WEIGHTS,
 ):
     """Analyze a whole slide image for cancer subtype and biomarker prediction.
 
@@ -996,6 +1037,7 @@ def analyze_slide(
         model_cache: Optional ModelCache with pre-loaded models (for batch processing)
         analysis_id: Optional telemetry analysis ID (for resource event tracking)
         session_hash: Optional session hash (for telemetry privacy)
+        paladin_weights: Paladin weights, "ats" (pan-cancer, default) or "subtype"
 
     Returns:
         tuple: (slide_mask, aeon_results, paladin_results)
@@ -1101,6 +1143,7 @@ def analyze_slide(
             num_workers,
             progress,
             timings=timings,
+            paladin_weights=paladin_weights,
         )
     else:
         # Single-slide mode: load models on-demand
@@ -1126,6 +1169,7 @@ def analyze_slide(
                 num_workers,
                 progress,
                 timings=timings,
+                paladin_weights=paladin_weights,
             )
         else:
             if IS_ZEROGPU:
@@ -1142,6 +1186,7 @@ def analyze_slide(
                 num_workers,
                 progress,
                 timings=timings,
+                paladin_weights=paladin_weights,
             )
 
     # Log resource event if telemetry is enabled

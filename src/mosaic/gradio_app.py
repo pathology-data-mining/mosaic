@@ -18,7 +18,7 @@ from loguru import logger
 
 from mosaic import __version__
 from mosaic.build_info import log_runtime_build_info
-from mosaic.data_directory import get_data_directory
+from mosaic.data_directory import get_data_directory, get_paladin_model_map_path
 from mosaic.cli.args import build_parser
 from mosaic.cli.runners import run_batch, run_single_slide
 from mosaic.model_download import download_and_process_models, download_metadata
@@ -64,7 +64,7 @@ def main():
     else:
         logger.info("Skipping model download, using cached models...")
         cache_dir = get_data_directory()
-        model_map = pd.read_csv(Path(cache_dir) / "paladin_model_map.csv")
+        model_map = pd.read_csv(get_paladin_model_map_path(cache_dir))
         cancer_subtypes = model_map["cancer_subtype"].unique().tolist()
         cancer_subtype_name_map = {"Unknown": "UNK"}
         cancer_subtype_name_map.update(

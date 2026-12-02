@@ -37,6 +37,7 @@ from mosaic.analysis import (
     run_inference_from_features,
 )
 from mosaic.data_directory import get_tcga_cache_directory
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 from mosaic.model_manager import load_all_models
 from mosaic.hardware import IS_HF_SPACES, IS_T4_GPU, GPU_TYPE, DEFAULT_NUM_WORKERS
 from mosaic.telemetry import extract_user_info
@@ -191,6 +192,7 @@ def analyze_slides(
     user_dir,
     slide_ids=None,  # Mapping from filename to slide_id
     session_id: str = "",
+    paladin_weights: str = DEFAULT_PALADIN_WEIGHTS,
     progress=gr.Progress(track_tqdm=True),
     request: gr.Request = None,
     profile: Optional[gr.OAuthProfile] = None,
@@ -435,6 +437,7 @@ def analyze_slides(
                             tissue_site=row.get("Tissue Site", "Unknown"),
                             cancer_subtype=row["Cancer Subtype"],
                             ihc_subtype=row.get("IHC Subtype", ""),
+                            paladin_weights=paladin_weights,
                         )
                         cached = load_analysis_results(file_uuid, settings_hash)
                         if cached is not None:
@@ -486,6 +489,7 @@ def analyze_slides(
                         session_hash=session_hash,
                         profile=profile,
                         session_id=session_id,
+                        paladin_weights=paladin_weights,
                     )
 
                     if is_tcga_slide and file_uuid is not None:
@@ -497,6 +501,7 @@ def analyze_slides(
                                 tissue_site=row.get("Tissue Site", "Unknown"),
                                 cancer_subtype=row["Cancer Subtype"],
                                 ihc_subtype=row.get("IHC Subtype", ""),
+                                paladin_weights=paladin_weights,
                             )
                             save_analysis_results(
                                 file_uuid=file_uuid,
@@ -681,6 +686,7 @@ def analyze_slides(
                     progress=lambda frac=None, desc=None: sample_progress(
                         0.5 + (frac or 0) * 0.5, desc=desc
                     ),
+                    paladin_weights=paladin_weights,
                 )
 
                 # Collect results for this sample

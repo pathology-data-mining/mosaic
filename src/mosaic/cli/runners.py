@@ -86,6 +86,7 @@ def run_single_slide(
         cancer_subtype_name_map,
         args.ihc_subtype,
         num_workers=args.num_workers,
+        paladin_weights=args.paladin_weights,
     )
 
     output_dir = Path(args.output_dir)
@@ -240,6 +241,7 @@ def _process_single_slide_in_batch(
         progress=lambda frac=None, desc=None: None,
         request=None,
         model_cache=model_cache,
+        paladin_weights=args.paladin_weights,
     )
 
     if slide_mask is not None:
@@ -321,6 +323,7 @@ def _process_multi_slide_sample(
         model_cache=model_cache,
         num_workers=args.num_workers,
         progress=lambda frac=None, desc=None: None,
+        paladin_weights=args.paladin_weights,
     )
 
     if aeon_results is not None:

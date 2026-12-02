@@ -23,6 +23,7 @@ from PIL import Image
 
 from mosaic.inference.data import CANCER_TYPE_TO_INT_MAP
 from mosaic.data_directory import get_tcga_cache_directory
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 
 # GDC API endpoints
 GDC_DATA_ENDPOINT = "https://api.gdc.cancer.gov/data"
@@ -55,6 +56,10 @@ _oncotree_ancestors_cache: dict[str, list[str]] = {}
 # Metadata cache settings
 METADATA_CACHE_FILENAME = "metadata.json"
 METADATA_CACHE_VERSION = 1
+
+# Bump when a pipeline change alters analysis results, so cached results
+# (local and on the HF results dataset) computed by older code are not reused.
+RESULTS_CACHE_VERSION = "mussel-1.6.0"
 
 
 @dataclass
@@ -771,6 +776,7 @@ def compute_settings_hash(
     tissue_site: str,
     cancer_subtype: str,
     ihc_subtype: str | None,
+    paladin_weights: str = DEFAULT_PALADIN_WEIGHTS,
 ) -> str:
     """Compute a deterministic hash of analysis settings.
 
@@ -786,6 +792,10 @@ def compute_settings_hash(
         tissue_site: Anatomical tissue site
         cancer_subtype: Cancer subtype code
         ihc_subtype: IHC subtype (optional)
+        paladin_weights: Paladin weights ("ats" or "subtype")
+
+    The hash also covers RESULTS_CACHE_VERSION, so results cached by an older
+    pipeline (e.g. before the Mussel v1.6.0 tile-grid change) are not reused.
 
     Returns:
         12-character hex string hash
@@ -797,6 +807,8 @@ def compute_settings_hash(
         "tissue_site": tissue_site,
         "cancer_subtype": cancer_subtype,
         "ihc_subtype": ihc_subtype,
+        "paladin_weights": paladin_weights,
+        "pipeline": RESULTS_CACHE_VERSION,
     }
 
     # Sort keys for deterministic JSON
