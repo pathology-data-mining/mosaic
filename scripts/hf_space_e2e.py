@@ -88,14 +88,22 @@ class StageFailure(Exception):
         self.details = details or {}
 
 
+# Set by --private: HF token sent with API and app requests, for private Spaces.
+_AUTH_HEADERS: dict[str, str] = {}
+
+
+def _request(url: str) -> urllib.request.Request:
+    return urllib.request.Request(url, headers=_AUTH_HEADERS)
+
+
 def _get_json(url: str, timeout: int = 30) -> dict:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    with urllib.request.urlopen(_request(url), timeout=timeout) as resp:
         return json.load(resp)
 
 
 def _http_status(url: str, timeout: int = 30) -> int:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(_request(url), timeout=timeout) as resp:
             return resp.status
     except urllib.error.HTTPError as exc:
         return exc.code
@@ -251,7 +259,7 @@ def stage_analysis(page, args, slide_path: Path) -> dict:
     # Older deployments sync each dropdown into a hidden settings row via a
     # server round-trip; clicking Analyze before it returns analyzes the
     # previous value. Give the updates time to land.
-    page.wait_for_timeout(5_000)
+    page.wait_for_timeout(args.settle_ms)
 
     started = time.monotonic()
     page.get_by_role("button", name="Analyze").click()
@@ -410,12 +418,30 @@ def parse_args(argv=None):
         help="If the Space is down with an HF infrastructure error, factory-restart "
         "it once (needs HF_TOKEN with write access) and retry",
     )
+    p.add_argument(
+        "--settle-ms",
+        type=int,
+        default=5_000,
+        help="Wait after setting the dropdowns before clicking Analyze "
+        "(0 reproduces clicking immediately)",
+    )
+    p.add_argument(
+        "--private",
+        action="store_true",
+        help="The Space is private: send HF_TOKEN with API and app requests",
+    )
     p.add_argument("--headed", action="store_true")
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.private:
+        token = os.environ.get("HF_TOKEN")
+        if not token:
+            print("--private needs HF_TOKEN in the environment", file=sys.stderr)
+            return 2
+        _AUTH_HEADERS["Authorization"] = f"Bearer {token}"
     args.out_dir.mkdir(parents=True, exist_ok=True)
     report = {
         "url": args.url,
@@ -455,7 +481,10 @@ def main(argv=None) -> int:
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=not args.headed)
-            page = browser.new_page(viewport={"width": 1600, "height": 1200})
+            page = browser.new_page(
+                viewport={"width": 1600, "height": 1200},
+                extra_http_headers=_AUTH_HEADERS,
+            )
             try:
                 _run_stage(report, "ui_load", lambda: stage_ui_load(page, args), page)
                 if not args.skip_tcga_fetch:
