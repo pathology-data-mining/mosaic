@@ -70,18 +70,32 @@ def log_runtime_build_info(version: str) -> None:
 
 def _git_sha() -> str | None:
     """SHA of the source checkout, if running from one (e.g. the Space image,
-    which copies .git, or a development checkout)."""
+    which copies .git, or a development checkout).
+
+    Hugging Face Space repos hold deploy commits (same tree as a GitHub
+    commit, different history; see scripts/deploy_hf_space.sh). Their
+    ``Source-Commit:`` trailer names the GitHub commit, which is what results
+    should cite; the deploy commit's own SHA is not on GitHub.
+    """
+    import re
     import subprocess
 
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"],
+    def git(*args) -> str:
+        return subprocess.run(
+            ["git", "-C", str(Path(__file__).resolve().parent), *args],
             capture_output=True,
             text=True,
             timeout=5,
             check=True,
+        ).stdout
+
+    try:
+        match = re.search(
+            r"^Source-Commit:\s*([0-9a-f]{40})\s*$",
+            git("log", "-1", "--format=%B"),
+            re.M,
         )
-        return _clean(out.stdout)
+        return match.group(1) if match else _clean(git("rev-parse", "HEAD"))
     except Exception:  # pylint: disable=broad-except
         return None
 

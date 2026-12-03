@@ -14,7 +14,6 @@ import statistics
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
 from typing import Callable, Optional
 
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT
@@ -132,15 +131,6 @@ class GpuQueue:
         with self._cond:
             if ticket in self._running:
                 self._running[ticket]["progress"] = time.monotonic()
-
-    @contextmanager
-    def slot(self, on_wait=None, poll_sec: float = 5.0):
-        """Hold a GPU slot for the duration of a with-block."""
-        ticket = self.acquire(on_wait=on_wait, poll_sec=poll_sec)
-        try:
-            yield ticket
-        finally:
-            self.release(ticket)
 
     def status(self) -> dict:
         """Slots, waiters and running jobs' ages (for /healthz and the watchdog)."""

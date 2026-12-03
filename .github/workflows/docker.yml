@@ -59,6 +59,29 @@ jobs:
         # The documented Docker wrapper must work against this image
         HF_TOKEN=unused DOCKER_IMAGE_REPO=mosaic-smoke DOCKER_IMAGE_TAG=ci MOSAIC_DOCKER_SKIP_PULL=1 ./mosaic-docker --help
 
+    - name: Smoke test the web UI as the Space runs it (supervised, /healthz)
+      run: |
+        # No arguments = the Space's CMD: the launcher starts the supervisor,
+        # which runs the UI. Model downloads fail without a token; the UI
+        # must still come up and report healthy.
+        docker run -d --name mosaic-ui -p 7860:7860 mosaic-smoke:ci
+        for i in $(seq 1 60); do
+          if body=$(curl -sf --max-time 5 http://127.0.0.1:7860/healthz); then
+            echo "healthz: $body"; break
+          fi
+          sleep 5
+        done
+        docker logs mosaic-ui 2>&1 | tail -40
+        echo "$body" | grep -q '"status":"ok"'
+        docker logs mosaic-ui 2>&1 | grep -q "Supervising the Mosaic UI"
+        # SIGTERM must stop supervisor and UI promptly (no hang until SIGKILL).
+        start=$(date +%s)
+        docker stop -t 60 mosaic-ui
+        elapsed=$(( $(date +%s) - start ))
+        echo "stopped in ${elapsed}s"
+        test "$elapsed" -lt 45
+        docker rm mosaic-ui
+
     - name: Cleanup smoke-test build artifacts
       run: |
         docker image rm -f mosaic-smoke:ci || true

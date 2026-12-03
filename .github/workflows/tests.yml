@@ -37,7 +37,8 @@ jobs:
       env:
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
       run: |
-        uv sync
+        uv lock --check  # uv.lock must match pyproject.toml (the image uses --frozen)
+        uv sync --locked
 
     - name: Run tests with coverage
       env:

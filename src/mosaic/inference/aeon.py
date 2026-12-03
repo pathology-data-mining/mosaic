@@ -61,7 +61,7 @@ def run_with_model(
         device: torch.device for GPU/CPU placement
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         sex: Patient sex (0=Male, 1=Female), optional
         tissue_site_idx: Tissue site index (0-56), optional
 
@@ -169,7 +169,7 @@ def run(
         model_path: Path to the pickled Aeon model file
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         use_cpu: Force CPU usage instead of GPU
         sex: Patient sex (0=Male, 1=Female), optional
         tissue_site_idx: Tissue site index (0-56), optional

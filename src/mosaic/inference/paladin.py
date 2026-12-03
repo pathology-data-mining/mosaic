@@ -165,7 +165,7 @@ def run_model_with_preloaded(device, dataset, model, num_workers, batch_size) ->
         device: Torch device (CPU or CUDA)
         dataset: TileFeatureTensorDataset containing the features
         model: Pre-loaded Paladin model (torch.nn.Module)
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         batch_size: Batch size for inference
 
     Returns:
@@ -206,7 +206,7 @@ def run_model(device, dataset, model_path: str, num_workers, batch_size) -> floa
         device: Torch device (CPU or CUDA)
         dataset: TileFeatureTensorDataset containing the features
         model_path: Path to the pickled Paladin model
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         batch_size: Batch size for inference
 
     Returns:
@@ -264,7 +264,7 @@ def run(
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
         paladin_weights: "ats" (default) or "subtype"; see load_model_map
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         use_cpu: Force CPU usage instead of GPU
 
     Returns:
@@ -417,7 +417,7 @@ def run_with_models(
         model_map_path: Path to CSV file mapping subtypes/targets to model paths
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         paladin_weights: "ats" (default) or "subtype"; see load_model_map
 
     Returns:

@@ -142,8 +142,27 @@ def _cgroup_memory() -> dict:
         except (OSError, ValueError):
             continue
         limit = None if raw == "max" or int(raw) >= 2**60 else int(raw)
-        return {"used": used, "limit": limit}
+        return {"used": used, "limit": limit, "anon": _cgroup_anon(used_path)}
     return {}
+
+
+def _cgroup_anon(used_path: str):
+    """Anonymous (non-file-cache) memory: what an OOM kill really depends on.
+    memory.current also counts page cache, which is reclaimed first."""
+    stat_path, key = (
+        ("/sys/fs/cgroup/memory.stat", "anon")
+        if used_path.startswith("/sys/fs/cgroup/memory.current")
+        else ("/sys/fs/cgroup/memory/memory.stat", "rss")
+    )
+    try:
+        with open(stat_path) as f:
+            for line in f:
+                name, _, value = line.partition(" ")
+                if name == key:
+                    return int(value)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def memory_status() -> dict:
@@ -163,7 +182,9 @@ def memory_status() -> dict:
         pass
     cg = _cgroup_memory()
     if cg:
-        out["container_used_gb"] = gb(cg["used"])
+        out["container_used_gb"] = gb(cg["used"])  # includes page cache
+        if cg.get("anon") is not None:
+            out["container_anon_gb"] = gb(cg["anon"])
         if cg["limit"] is not None:
             out["container_limit_gb"] = gb(cg["limit"])
     return out

@@ -71,3 +71,39 @@ def test_provenance_prefers_injected_build_sha(monkeypatch):
 
     monkeypatch.setenv("MOSAIC_BUILD_SHA", "abc1234def")
     assert get_provenance()["mosaic_commit"] == "abc1234def"
+
+
+def test_space_deploy_commit_reports_its_source_commit(tmp_path, monkeypatch):
+    """Space repos hold deploy commits whose SHA is not on GitHub; results
+    must cite the GitHub commit from the Source-Commit trailer."""
+    import subprocess
+
+    from mosaic import build_info
+
+    src = "a" * 40
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        out = (
+            f"deploy: aaaaaaa feat\n\nSource-Commit: {src}\n"
+            if "log" in cmd
+            else "f" * 40 + "\n"
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert build_info._git_sha() == src
+
+
+def test_plain_checkout_reports_head(monkeypatch):
+    import subprocess
+
+    from mosaic import build_info
+
+    def fake_run(cmd, **kwargs):
+        out = "fix: something\n" if "log" in cmd else "b" * 40 + "\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert build_info._git_sha() == "b" * 40

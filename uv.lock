@@ -2015,7 +2015,7 @@ requires-dist = [
     { name = "mussel-pathology", extras = ["torch-gpu"], git = "https://github.com/pathology-data-mining/Mussel.git?rev=v1.6.0" },
     { name = "nn-template-core", specifier = "==0.4.0" },
     { name = "numpy", specifier = ">=1.24.0,<2.0" },
-    { name = "paladin", git = "https://github.com/kmboehm/paladin.git?rev=main" },
+    { name = "paladin", git = "https://github.com/kmboehm/paladin.git?rev=3686f49e8cfe709694905056ccb39f8c9ea9f95b" },
     { name = "seaborn", specifier = ">=0.13.2" },
     { name = "setuptools", specifier = ">=65.0.0,<70.0.0" },
     { name = "spaces", specifier = ">=0.30.0" },
@@ -2468,7 +2468,7 @@ wheels = [
 [[package]]
 name = "paladin"
 version = "0.0.0"
-source = { git = "https://github.com/kmboehm/paladin.git?rev=main#3686f49e8cfe709694905056ccb39f8c9ea9f95b" }
+source = { git = "https://github.com/kmboehm/paladin.git?rev=3686f49e8cfe709694905056ccb39f8c9ea9f95b#3686f49e8cfe709694905056ccb39f8c9ea9f95b" }
 dependencies = [
     { name = "dvc" },
     { name = "h5py" },

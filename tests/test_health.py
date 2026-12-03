@@ -71,25 +71,60 @@ def test_report_includes_memory():
     assert body["memory"]["rss_gb"] > 0 and body["memory"]["host_total_gb"] > 0
 
 
-def test_container_limit_from_cgroup(tmp_path, monkeypatch):
+def _fake_cgroup(monkeypatch, tmp_path, files):
     real_open = open
-
-    files = {
-        "/sys/fs/cgroup/memory.current": "8589934592",
-        "/sys/fs/cgroup/memory.max": "17179869184",
-    }
 
     def fake_open(path, *a, **k):
         if path in files:
-            target = tmp_path / path.replace("/", "_")
+            target = tmp_path / str(path).replace("/", "_")
             target.write_text(files[path])
             return real_open(target, *a, **k)
+        if str(path).startswith("/sys/fs/cgroup"):
+            raise FileNotFoundError(path)
         return real_open(path, *a, **k)
 
     monkeypatch.setattr("builtins.open", fake_open)
+
+
+def test_container_limit_from_cgroup_v2(tmp_path, monkeypatch):
+    _fake_cgroup(
+        monkeypatch,
+        tmp_path,
+        {
+            "/sys/fs/cgroup/memory.current": "8589934592",
+            "/sys/fs/cgroup/memory.max": "17179869184",
+            "/sys/fs/cgroup/memory.stat": "anon 2147483648\nfile 6442450944\n",
+        },
+    )
     mem = health.memory_status()
     assert mem["container_used_gb"] == 8.0 and mem["container_limit_gb"] == 16.0
+    assert mem["container_anon_gb"] == 2.0  # page cache excluded
 
 
-def test_release_memory_is_safe_to_call():
-    health.release_memory()  # gc + malloc_trim; no-op where glibc is absent
+def test_cgroup_v2_without_limit(tmp_path, monkeypatch):
+    _fake_cgroup(
+        monkeypatch,
+        tmp_path,
+        {
+            "/sys/fs/cgroup/memory.current": "1073741824",
+            "/sys/fs/cgroup/memory.max": "max",
+        },
+    )
+    mem = health.memory_status()
+    assert mem["container_used_gb"] == 1.0 and "container_limit_gb" not in mem
+
+
+def test_cgroup_v1_fallback(tmp_path, monkeypatch):
+    _fake_cgroup(
+        monkeypatch,
+        tmp_path,
+        {
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes": "4294967296",
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes": str(2**63 - 4096),
+            "/sys/fs/cgroup/memory/memory.stat": "cache 1\nrss 1073741824\n",
+        },
+    )
+    mem = health.memory_status()
+    assert mem["container_used_gb"] == 4.0
+    assert "container_limit_gb" not in mem  # v1 "unlimited" is a huge number
+    assert mem["container_anon_gb"] == 1.0

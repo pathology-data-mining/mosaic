@@ -20,6 +20,7 @@ from loguru import logger
 
 MAX_RESTARTS = 5
 RESTART_WINDOW_SEC = 30 * 60
+USAGE_ERROR = 2  # argparse exits with 2 on bad arguments
 
 
 def _wait(child: subprocess.Popen, reap_orphans: bool) -> int:
@@ -63,8 +64,8 @@ def supervise(argv: list[str], max_restarts: int = MAX_RESTARTS) -> int:
         if stopping:  # SIGTERM arrived while the child was starting
             child.send_signal(signal.SIGTERM)
         code = _wait(child, reap_orphans)
-        if stopping or code == 0:
-            return code
+        if stopping or code in (0, USAGE_ERROR):
+            return code  # a usage error (bad flags) will not fix itself
         now = time.monotonic()
         restarts.append(now)
         while restarts and now - restarts[0] > RESTART_WINDOW_SEC:

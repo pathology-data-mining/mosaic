@@ -69,3 +69,23 @@ def test_pid1_reaps_orphans_until_child_exits():
         assert supervisor._wait(kid, reap_orphans=True) == 75
     assert kid.returncode == 75
     kid.wait.assert_not_called()
+
+
+def test_usage_error_is_not_restarted():
+    kids = _children([2])  # argparse: bad flags
+    with (
+        patch.object(supervisor.subprocess, "Popen", side_effect=kids) as popen,
+        patch.object(supervisor.time, "sleep"),
+        patch.object(supervisor.signal, "signal"),
+    ):
+        assert supervisor.supervise(["--server", "x"]) == 2
+    assert popen.call_count == 1
+
+
+def test_pid1_wait_falls_back_when_child_already_reaped():
+    """If Popen reaped the child first (e.g. poll() in the signal handler),
+    waitpid(-1) raises ChildProcessError; fall back to Popen.wait()."""
+    kid = MagicMock(pid=100)
+    kid.wait.return_value = 75
+    with patch.object(supervisor.os, "waitpid", side_effect=ChildProcessError):
+        assert supervisor._wait(kid, reap_orphans=True) == 75
