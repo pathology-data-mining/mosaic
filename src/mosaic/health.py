@@ -98,6 +98,21 @@ def check_wedged(gpu_status: dict, wedged_sec: float = WEDGED_SEC) -> bool:
     return False
 
 
+def memory_status() -> dict:
+    """Process and host memory in GB (to spot creeping memory before an OOM)."""
+    try:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        return {
+            "rss_gb": round(psutil.Process().memory_info().rss / 2**30, 2),
+            "available_gb": round(vm.available / 2**30, 2),
+            "total_gb": round(vm.total / 2**30, 2),
+        }
+    except Exception:  # pylint: disable=broad-except
+        return {}
+
+
 def health_report(gpu_status: dict) -> tuple[dict, int]:
     """(JSON body, HTTP status) for /healthz."""
     with _lock:
@@ -106,6 +121,7 @@ def health_report(gpu_status: dict) -> tuple[dict, int]:
         "status": "ok" if state["healthy"] else "unhealthy",
         "reason": state["reason"],
         "gpu": gpu_status,
+        "memory": memory_status(),
     }
     return body, 200 if state["healthy"] else 503
 

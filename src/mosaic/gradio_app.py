@@ -11,8 +11,6 @@ Heavy logic lives in dedicated sub-modules:
   mosaic.cli.runners      — single-slide and batch execution
 """
 
-import os
-import sys
 import pandas as pd
 from argparse import ArgumentParser
 from pathlib import Path
@@ -47,13 +45,6 @@ def main():
         return
 
     is_launching_ui = not args.slide_path and not args.slide_csv
-
-    if is_launching_ui and os.environ.get("MOSAIC_SUPERVISE") == "1":
-        # Run the UI as a child process and restart it if it dies or asks
-        # for a restart (fatal CUDA error, wedged analysis): see health.py.
-        from mosaic.supervisor import supervise
-
-        sys.exit(supervise(sys.argv[1:]))
 
     if not getattr(args, "skip_model_download", False):
         if is_launching_ui:

@@ -64,3 +64,8 @@ def test_restart_only_when_supervised(monkeypatch):
 def test_cuda_usable_without_gpu():
     with patch("torch.cuda.is_available", return_value=False):
         assert health.cuda_usable()
+
+
+def test_report_includes_memory():
+    body, _ = health.health_report({})
+    assert body["memory"]["rss_gb"] > 0 and body["memory"]["total_gb"] > 0

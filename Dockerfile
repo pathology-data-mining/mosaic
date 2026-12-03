@@ -59,5 +59,5 @@ ENV MOSAIC_SUPERVISE=1
 
 EXPOSE 7860
 
-# Use mosaic CLI command which runs gradio_app:main (skips runtime pip install)
+# The mosaic command (mosaic.launcher) supervises the UI when MOSAIC_SUPERVISE=1
 CMD ["mosaic"]

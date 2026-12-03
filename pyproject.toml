@@ -32,7 +32,7 @@ dependencies = [
 [project.scripts]
 aeon_inference = "mosaic.inference.aeon:main"
 paladin_inference = "mosaic.inference.paladin:main"
-mosaic = "mosaic.gradio_app:main"
+mosaic = "mosaic.launcher:main"
 
 [dependency-groups]
 dev = [
