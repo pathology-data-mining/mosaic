@@ -5,7 +5,12 @@ from argparse import Namespace
 from pathlib import Path
 from loguru import logger
 
-from mosaic.settings import SETTINGS_COLUMNS, load_settings, normalize_settings
+from mosaic.settings import (
+    SETTINGS_COLUMNS,
+    load_settings,
+    normalize_settings,
+    sample_metadata_conflicts,
+)
 from mosaic.analysis import (
     analyze_slide,
     extract_slide_features,
@@ -361,6 +366,8 @@ def _process_multi_slide_sample(
 
     # Run inference on aggregated features
     first_row = slide_list[0][2]
+    for conflict in sample_metadata_conflicts(row for _, _, row in slide_list):
+        logger.warning(f"[{sample_id}] {conflict}")
     sex_idx_val = encode_sex(first_row["Sex"]) if first_row.get("Sex") else None
     ts_idx_val = encode_tissue_site(first_row.get("Tissue Site", "Unknown"))
 

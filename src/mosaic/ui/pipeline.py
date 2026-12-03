@@ -39,7 +39,7 @@ from mosaic.analysis import (
 from mosaic.data_directory import get_tcga_cache_directory
 from mosaic.build_info import format_provenance, get_provenance
 from mosaic.slide_validation import slide_read_error
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
 
 AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
 PALADIN_NOTE = (
@@ -445,6 +445,9 @@ def analyze_slides(
             sample_progress()
 
             first_row = slide_list[0][2]
+            for conflict in sample_metadata_conflicts(row for _, _, row in slide_list):
+                logger.warning(f"[{sample_id}] {conflict}")
+                gr.Warning(f"Sample {sample_id}: {conflict}")
 
             if len(slide_list) == 1:
                 # ---- Single-slide sample: original path (with TCGA cache) ----
