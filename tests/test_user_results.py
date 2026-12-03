@@ -345,3 +345,53 @@ def test_result_metadata_dataclass():
     assert metadata.analysis_id == "test-analysis"
     assert metadata.slide_id == "test-slide"
     assert metadata.cancer_subtype == "BRCA"
+
+
+class TestAnalysisIdTraversal:
+    """Analysis IDs come from a user-editable textbox; they must never resolve
+    outside the user's own results directory. All targets here live under the
+    test's temporary storage base."""
+
+    @pytest.fixture
+    def victim_result(self, temp_storage_base):
+        victim = temp_storage_base / "victim" / "results" / "abc_0"
+        victim.mkdir(parents=True)
+        (victim / "paladin_results.csv").write_text("secret")
+        return victim
+
+    @pytest.mark.parametrize(
+        "evil",
+        [
+            "../../victim/results/abc_0",
+            "abc_0/../../../victim/results/abc_0",
+            "..",
+            "",
+            "abc_0/../..",
+        ],
+    )
+    def test_relative_traversal_rejected(self, temp_storage_base, victim_result, evil):
+        assert delete_analysis_results("attacker", evil) is False
+        assert create_results_zip("attacker", evil) is None
+        assert load_analysis_results("attacker", evil) is None
+        assert victim_result.exists()
+
+    def test_absolute_path_rejected(self, temp_storage_base, victim_result):
+        evil = str(victim_result)
+        assert delete_analysis_results("attacker", evil) is False
+        assert create_results_zip("attacker", evil) is None
+        assert victim_result.exists()
+
+    def test_normal_ids_still_work(self, temp_storage_base):
+        aid = "5cf79c94-406f-44cc-8f72-9ac599f4c398_0"
+        assert save_analysis_results(
+            username="u",
+            analysis_id=aid,
+            slide_id="s",
+            slide_name="x.svs",
+            settings={},
+            aeon_results=None,
+            paladin_results=pd.DataFrame({"Biomarker": ["A"]}),
+            slide_mask=None,
+        )
+        assert create_results_zip("u", aid) is not None
+        assert delete_analysis_results("u", aid) is True

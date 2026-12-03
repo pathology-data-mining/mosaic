@@ -14,6 +14,7 @@ Storage structure:
 """
 
 import json
+import re
 import shutil
 import zipfile
 from dataclasses import asdict, dataclass
@@ -49,6 +50,11 @@ class ResultMetadata:
     cancer_subtype: Optional[str] = None
 
 
+# Analysis IDs are generated as "<uuid4>_<index>". They also arrive from a
+# user-editable textbox, so anything else is rejected.
+_ANALYSIS_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
 def _get_results_dir(username: str, analysis_id: str) -> Path:
     """Get the directory for a specific analysis result.
 
@@ -58,9 +64,18 @@ def _get_results_dir(username: str, analysis_id: str) -> Path:
 
     Returns:
         Path to results directory
+
+    Raises:
+        ValueError: If analysis_id is not a valid ID, or would resolve outside
+            the user's results directory (path traversal).
     """
-    user_dir = get_user_storage_dir(username)
-    return user_dir / "results" / analysis_id
+    if not isinstance(analysis_id, str) or not _ANALYSIS_ID_RE.fullmatch(analysis_id):
+        raise ValueError(f"Invalid analysis ID: {analysis_id!r}")
+    results_root = (get_user_storage_dir(username) / "results").resolve()
+    results_dir = (results_root / analysis_id).resolve()
+    if results_dir.parent != results_root:
+        raise ValueError(f"Invalid analysis ID: {analysis_id!r}")
+    return results_dir
 
 
 def save_analysis_results(
