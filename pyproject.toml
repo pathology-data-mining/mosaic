@@ -43,6 +43,7 @@ dev = [
   "pytest-cov>=6.0.0",
   "pytest-mock>=3.14.0",
   "pytest-playwright>=0.5.0",
+  "pytest-timeout>=2.3.0",  # --timeout in scripts/submit_e2e_test.sh
 ]
 
 [tool.pylint."messages control"]
