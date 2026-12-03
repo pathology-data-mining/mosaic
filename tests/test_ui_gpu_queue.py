@@ -254,3 +254,70 @@ def test_slide_cap(maps, tcga_slide, tmp_path, monkeypatch):
                 tmp_path / "out",
             )
         )
+
+
+def test_result_computed_while_waiting_is_reused(maps, tcga_slide, tmp_path):
+    """Two users, same slide and settings: the second reuses the first's result."""
+    cache, slide = tcga_slide
+    lookups = iter([None, results()])  # miss before the GPU wait, hit after
+    with (
+        patch("mosaic.ui.pipeline.get_tcga_cache_directory", return_value=cache),
+        patch(
+            "mosaic.ui.pipeline.load_analysis_results",
+            side_effect=lambda *a, **k: next(lookups),
+        ),
+        patch("mosaic.ui.pipeline.analyze_slide") as analyze,
+    ):
+        _run(slide, tmp_path / "out")
+    analyze.assert_not_called()
+    assert gpu_queue.status()["running"] == []
+
+
+def test_shared_t4_models_loaded_while_waiting_are_reused(maps, tcga_slide, tmp_path):
+    _, slide = tcga_slide
+    shared = MagicMock()
+
+    def acquire(*args, **kwargs):
+        pipeline._global_model_cache = shared  # loaded by the run ahead of us
+        return gpu_queue.__class__.acquire(gpu_queue, *args, **kwargs)
+
+    seen = []
+    with (
+        patch.object(pipeline, "IS_T4_GPU", True),
+        patch.object(pipeline, "_global_model_cache", None),
+        patch.object(gpu_queue, "acquire", side_effect=acquire),
+        patch("mosaic.ui.pipeline.load_all_models") as load,
+        patch(
+            "mosaic.ui.pipeline.analyze_slide",
+            side_effect=lambda **k: seen.append(k["model_cache"]) or results(),
+        ),
+    ):
+        _run(slide, tmp_path / "out")
+    load.assert_not_called()
+    assert seen == [shared]
+
+
+def test_no_new_gpu_work_while_restarting(maps, tcga_slide, tmp_path):
+    import gradio as gr
+
+    _, slide = tcga_slide
+    health.mark_unhealthy("test")
+    try:
+        with (
+            patch("mosaic.ui.pipeline.analyze_slide") as analyze,
+            pytest.raises(gr.Error, match="restarting"),
+        ):
+            _run(slide, tmp_path / "out")
+        analyze.assert_not_called()
+    finally:
+        health._reset_for_tests()
+
+
+def test_result_files_are_unique_per_run(maps, tcga_slide, tmp_path):
+    _, slide = tcga_slide
+    out = tmp_path / "same_session"
+    with patch("mosaic.ui.pipeline.analyze_slide", side_effect=lambda **k: results()):
+        first = _run(slide, out)[7]
+        second = _run(slide, out)[7]
+    path = lambda b: b.value["path"] if isinstance(b.value, dict) else b.value
+    assert path(first) != path(second)

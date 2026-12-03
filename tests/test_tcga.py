@@ -1641,3 +1641,27 @@ def test_convert_metadata_reads_sex_at_birth():
     assert convert_gdc_metadata_to_mosaic(gdc, []).sex == "Female"
     legacy = {"cases": [{"demographic": {"gender": "male"}}]}
     assert convert_gdc_metadata_to_mosaic(legacy, []).sex == "Male"
+
+
+def test_cache_writes_leave_no_temp_files(tmp_path):
+    import pandas as pd
+    from PIL import Image
+
+    from mosaic.tcga import load_analysis_results, save_analysis_results
+
+    aeon = pd.DataFrame(
+        {"Confidence": [0.9]}, index=pd.Index(["LUAD"], name="Cancer Subtype")
+    )
+    paladin = pd.DataFrame(
+        {"Cancer Subtype": ["LUAD"], "Biomarker": ["EGFR"], "Prob. Present": [0.3]}
+    )
+    save_analysis_results(
+        "u1", "h1", aeon, paladin, Image.new("RGB", (4, 4)), cache_dir=tmp_path
+    )
+    results_dir = tmp_path / "u1" / "results" / "h1"
+    assert sorted(p.name for p in results_dir.iterdir()) == [
+        "aeon_results.csv",
+        "paladin_results.csv",
+        "slide_mask.png",
+    ]
+    assert load_analysis_results("u1", "h1", cache_dir=tmp_path) is not None

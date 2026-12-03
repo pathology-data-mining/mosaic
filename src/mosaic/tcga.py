@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
@@ -825,6 +826,17 @@ def compute_settings_hash(
     return hash_obj.hexdigest()[:12]
 
 
+def _write_atomic(path: Path, write) -> None:
+    """Write via a temp file + rename, so concurrent runs caching the same
+    slide/settings (or a reader) never see a half-written file."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def save_analysis_results(
     file_uuid: str,
     settings_hash: str,
@@ -859,17 +871,19 @@ def save_analysis_results(
         # Save aeon results (with index - "Cancer Subtype")
         if aeon_results is not None:
             aeon_path = results_dir / "aeon_results.csv"
-            aeon_results.to_csv(aeon_path, index=True)
+            _write_atomic(aeon_path, lambda f: aeon_results.to_csv(f, index=True))
 
         # Save paladin results (no index)
         if paladin_results is not None:
             paladin_path = results_dir / "paladin_results.csv"
-            paladin_results.to_csv(paladin_path, index=False)
+            _write_atomic(
+                paladin_path, lambda f: paladin_results.to_csv(f, index=False)
+            )
 
         # Save slide mask
         if slide_mask is not None:
             mask_path = results_dir / "slide_mask.png"
-            slide_mask.save(mask_path)
+            _write_atomic(mask_path, lambda f: slide_mask.save(f, format="PNG"))
 
         logger.info(
             f"Successfully cached analysis results for {file_uuid}/{settings_hash}"

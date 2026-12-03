@@ -250,7 +250,7 @@ def stage_download(args) -> dict:
 
 def _select_dropdown(page, label: str, value: str) -> None:
     page.get_by_label(label).click()
-    page.get_by_role("option", name=value).click()
+    page.get_by_role("option", name=value, exact=True).click()
 
 
 def stage_analysis(page, args, slide_path: Path) -> dict:

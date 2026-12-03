@@ -23,7 +23,16 @@ _NON_UI_FLAGS = (
 
 
 def is_ui_launch(argv: list[str]) -> bool:
-    return not any(arg.split("=", 1)[0] in _NON_UI_FLAGS for arg in argv)
+    """False if argv contains a CLI flag, including argparse abbreviations
+    (``--slide-p`` for ``--slide-path``)."""
+    for arg in argv:
+        name = arg.split("=", 1)[0]
+        if name in _NON_UI_FLAGS:
+            return False
+        if name.startswith("--") and len(name) > 2:
+            if any(flag.startswith(name) for flag in _NON_UI_FLAGS):
+                return False
+    return True
 
 
 def main() -> None:

@@ -38,3 +38,34 @@ def test_gives_up_after_repeated_crashes():
     ):
         assert supervisor.supervise([], max_restarts=2) == 1
     assert popen.call_count == 3
+
+
+def test_sigterm_while_child_starts_is_forwarded():
+    handlers = {}
+    kid = MagicMock()
+    kid.wait.return_value = -15
+
+    def popen(*args, **kwargs):
+        handlers[supervisor.signal.SIGTERM](supervisor.signal.SIGTERM, None)
+        return kid
+
+    with (
+        patch.object(supervisor.subprocess, "Popen", side_effect=popen) as p,
+        patch.object(
+            supervisor.signal,
+            "signal",
+            side_effect=lambda s, h: handlers.__setitem__(s, h),
+        ),
+    ):
+        assert supervisor.supervise([]) == -15
+    kid.send_signal.assert_called_once_with(supervisor.signal.SIGTERM)
+    assert p.call_count == 1  # stopping: not restarted
+
+
+def test_pid1_reaps_orphans_until_child_exits():
+    kid = MagicMock(pid=100)
+    statuses = iter([(555, 0), (556, 9), (100, 75 << 8)])  # two orphans, then child
+    with patch.object(supervisor.os, "waitpid", side_effect=lambda *a: next(statuses)):
+        assert supervisor._wait(kid, reap_orphans=True) == 75
+    assert kid.returncode == 75
+    kid.wait.assert_not_called()

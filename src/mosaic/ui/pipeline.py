@@ -449,11 +449,20 @@ def analyze_slides(
         progress(0.0, desc=message)
 
     def _take_gpu_slot():
+        nonlocal model_cache
+        if not health.is_healthy():
+            raise gr.Error(
+                "Mosaic hit an unrecoverable GPU error and is restarting. "
+                "Please try again in a few minutes."
+            )
         try:
             ticket = gpu_queue.acquire(on_wait=_wait_progress, owner=gpu_owner)
         except GpuBusyError as e:
             raise gr.Error(str(e)) from e
         rc.start_gpu()
+        # Another run may have loaded the shared T4 models while we waited.
+        if model_cache is None and IS_T4_GPU and _global_model_cache is not None:
+            model_cache = _global_model_cache
         return ticket
 
     def _release_gpu():
@@ -594,6 +603,21 @@ def analyze_slides(
                 ):
                     if gpu_ticket is None:
                         gpu_ticket = _take_gpu_slot()
+                        if is_tcga_slide and file_uuid is not None:
+                            # A run ahead of us may have just computed it.
+                            cached = load_analysis_results(file_uuid, settings_hash)
+                            if cached is not None:
+                                slide_mask, aeon_results, paladin_results = cached
+                                cached_slides += 1
+                                _release_gpu()
+                                logger.info(
+                                    f"Cached while waiting: {file_uuid}/{settings_hash}"
+                                )
+                if (
+                    slide_mask is None
+                    or aeon_results is None
+                    or paladin_results is None
+                ):
                     if model_cache is None:
                         if IS_T4_GPU:
                             progress(
@@ -967,7 +991,7 @@ def analyze_slides(
         combined_aeon_results["Cancer Subtype"] = cancer_subtype_names
 
         user_dir.mkdir(parents=True, exist_ok=True)
-        aeon_output_path = user_dir / f"aeon_results-{timestamp}.csv"
+        aeon_output_path = user_dir / f"aeon_results-{timestamp}-{analysis_id[:8]}.csv"
         combined_aeon_results.to_csv(aeon_output_path)
 
         combined_aeon_results = gr.update(value=combined_aeon_results, visible=True)
@@ -1014,7 +1038,9 @@ def analyze_slides(
         ].round(3)
 
         user_dir.mkdir(parents=True, exist_ok=True)
-        paladin_output_path = user_dir / f"paladin_results-{timestamp}.csv"
+        paladin_output_path = (
+            user_dir / f"paladin_results-{timestamp}-{analysis_id[:8]}.csv"
+        )
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)
 

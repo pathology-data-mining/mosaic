@@ -113,7 +113,9 @@ class RunControl:
 
 # -- registry ---------------------------------------------------------------
 _lock = threading.Lock()
-_by_session: dict[str, RunControl] = {}
+# A session can briefly have two runs (Cancel, then Analyze again before the
+# first reaches a check), so keep every run per session.
+_by_session: dict[str, set[RunControl]] = {}
 _by_progress: "weakref.WeakKeyDictionary[object, RunControl]" = (
     weakref.WeakKeyDictionary()
 )
@@ -122,7 +124,7 @@ _by_progress: "weakref.WeakKeyDictionary[object, RunControl]" = (
 def register(rc: RunControl, session_hash: Optional[str], progress=None) -> None:
     with _lock:
         if session_hash:
-            _by_session[session_hash] = rc
+            _by_session.setdefault(session_hash, set()).add(rc)
         if progress is not None:
             try:
                 _by_progress[progress] = rc
@@ -132,20 +134,22 @@ def register(rc: RunControl, session_hash: Optional[str], progress=None) -> None
 
 def unregister(rc: RunControl, session_hash: Optional[str]) -> None:
     with _lock:
-        if session_hash and _by_session.get(session_hash) is rc:
-            del _by_session[session_hash]
+        runs = _by_session.get(session_hash or "")
+        if runs is not None:
+            runs.discard(rc)
+            if not runs:
+                del _by_session[session_hash]
         for key in [k for k, v in _by_progress.items() if v is rc]:
             del _by_progress[key]
 
 
 def cancel_session(session_hash: Optional[str]) -> bool:
-    """Cancel the run started from this browser session, if any."""
+    """Cancel every run started from this browser session; True if any."""
     with _lock:
-        rc = _by_session.get(session_hash or "")
-    if rc is None:
-        return False
-    rc.cancel()
-    return True
+        runs = list(_by_session.get(session_hash or "", ()))
+    for rc in runs:
+        rc.cancel()
+    return bool(runs)
 
 
 def gradio_event_alive() -> Optional[Callable[[], bool]]:

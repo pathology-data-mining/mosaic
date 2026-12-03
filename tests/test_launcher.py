@@ -18,6 +18,9 @@ from mosaic import launcher
         (["--slide-csv=s.csv"], False),
         (["--download-models-only"], False),
         (["--help"], False),
+        (["--slide-p", "x.svs"], False),  # argparse abbreviation
+        (["--download"], False),
+        (["--server-p", "7861"], True),
     ],
 )
 def test_ui_detection(argv, ui):

@@ -139,3 +139,33 @@ def test_hook_works_with_real_gradio_tqdm_tracking():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=300
     )
     assert "STOPPED 4" in out.stdout, out.stdout[-500:] + out.stderr[-2000:]
+
+
+def test_cancel_reaches_every_run_of_a_session():
+    old, new = RunControl(), RunControl()
+    run_control.register(old, "sess-2")
+    run_control.register(new, "sess-2")
+    try:
+        assert run_control.cancel_session("sess-2")
+        for rc in (old, new):
+            with pytest.raises(AnalysisStopped):
+                rc.check()
+    finally:
+        run_control.unregister(old, "sess-2")
+        run_control.unregister(new, "sess-2")
+    assert not run_control.cancel_session("sess-2")
+
+
+def test_failed_double_click_does_not_orphan_the_real_run():
+    """Run B (double click) registers, is refused the GPU and unregisters;
+    Cancel must still reach run A."""
+    a, b = RunControl(), RunControl()
+    run_control.register(a, "sess-3")
+    run_control.register(b, "sess-3")
+    run_control.unregister(b, "sess-3")
+    try:
+        assert run_control.cancel_session("sess-3")
+        with pytest.raises(AnalysisStopped):
+            a.check()
+    finally:
+        run_control.unregister(a, "sess-3")

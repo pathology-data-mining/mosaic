@@ -29,6 +29,11 @@ def is_supervised() -> bool:
     return os.environ.get("MOSAIC_SUPERVISED") == "1"
 
 
+def is_healthy() -> bool:
+    with _lock:
+        return _state["healthy"]
+
+
 def mark_unhealthy(reason: str) -> None:
     with _lock:
         if not _state["healthy"]:

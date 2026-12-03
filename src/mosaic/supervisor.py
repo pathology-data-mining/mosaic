@@ -22,6 +22,21 @@ MAX_RESTARTS = 5
 RESTART_WINDOW_SEC = 30 * 60
 
 
+def _wait(child: subprocess.Popen, reap_orphans: bool) -> int:
+    """Wait for the child; as PID 1 also reap orphaned grandchildren (e.g.
+    DataLoader workers of a crashed app), which would otherwise stay zombies."""
+    if not reap_orphans:
+        return child.wait()
+    while True:
+        try:
+            pid, status = os.waitpid(-1, 0)
+        except ChildProcessError:
+            return child.wait()
+        if pid == child.pid:
+            child.returncode = os.waitstatus_to_exitcode(status)
+            return child.returncode
+
+
 def supervise(argv: list[str], max_restarts: int = MAX_RESTARTS) -> int:
     """Run the UI with argv in a child process, restarting it on failure."""
     env = {**os.environ, "MOSAIC_SUPERVISE": "0", "MOSAIC_SUPERVISED": "1"}
@@ -40,9 +55,14 @@ def supervise(argv: list[str], max_restarts: int = MAX_RESTARTS) -> int:
     signal.signal(signal.SIGINT, _forward)
 
     logger.info("Supervising the Mosaic UI (restarts it if it exits abnormally)")
+    reap_orphans = os.getpid() == 1  # PID 1 in a container: no init to reap
     while True:
+        if stopping:
+            return 0
         child = subprocess.Popen(cmd, env=env)  # pylint: disable=consider-using-with
-        code = child.wait()
+        if stopping:  # SIGTERM arrived while the child was starting
+            child.send_signal(signal.SIGTERM)
+        code = _wait(child, reap_orphans)
         if stopping or code == 0:
             return code
         now = time.monotonic()
