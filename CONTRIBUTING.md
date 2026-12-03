@@ -25,7 +25,7 @@ Thank you for your interest in contributing to Mosaic! This document provides gu
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.10 or 3.11 (`requires-python = ">=3.10,<3.12"`)
 - [uv](https://docs.astral.sh/uv/) package manager
 - NVIDIA GPU with CUDA support (for model inference)
 
@@ -44,20 +44,27 @@ cd mosaic
 uv sync
 ```
 
-This will install all dependencies, including development tools like pytest, pylint, and black.
+This installs the exact versions in `uv.lock`, including development tools like pytest, pylint, and black. All dependencies, including the Paladin and Mussel git dependencies, are public; no GitHub SSH key or token is needed.
 
 ### Running Tests
 
-Run all tests:
+Run the unit tests (coverage is on by default via `pyproject.toml`):
 
 ```bash
-pytest tests/
+pytest tests/          # or: make test-fast (no coverage)
 ```
 
-Run tests with coverage report:
+Run the integration tests (real Gradio server, models mocked; no GPU needed):
 
 ```bash
-pytest tests/ --cov=src/mosaic --cov-report=term-missing
+make test-integration
+```
+
+Run end-to-end and golden-value tests (GPU node with models; skipped without `--e2e`):
+
+```bash
+make test-e2e
+pytest tests/e2e/test_golden.py --e2e -v
 ```
 
 Run a specific test file:
@@ -73,7 +80,7 @@ pytest tests/inference/test_data.py -v
 We use pylint for code linting. Run it with:
 
 ```bash
-pylint src/mosaic
+make lint            # pylint src/mosaic/
 ```
 
 #### Code Formatting
@@ -81,7 +88,7 @@ pylint src/mosaic
 We use black for code formatting. Format your code with:
 
 ```bash
-black src/mosaic tests/
+make format          # black src/ tests/
 ```
 
 ## Code Style
@@ -193,7 +200,7 @@ def test_function_edge_case():
    git push origin feature/your-feature-name
    ```
 
-5. **Create a Pull Request**:
+6. **Create a Pull Request**:
    - Go to the GitHub repository
    - Click "New Pull Request"
    - Select your branch
@@ -231,10 +238,6 @@ When suggesting a feature, please include:
 - Any alternative solutions you've considered
 - Examples of how the feature would be used
 
-### Issue Templates
-
-Please use the appropriate issue template when creating a new issue.
-
 ## Development Guidelines
 
 ### Module Organization
@@ -260,19 +263,24 @@ When adding new features:
 - Avoid adding new dependencies unless necessary
 - Discuss new dependencies in an issue or pull request
 - Ensure dependencies are compatible with the project's license
-- Pin dependency versions in `pyproject.toml`
+- Declare dependencies in `pyproject.toml` and commit the updated `uv.lock` (`make lock`); CI fails if `uv lock --check` reports the lock is out of date, and the Docker image installs with `uv sync --frozen`
+- Pin git dependencies to an exact commit or tag in `[tool.uv.sources]` (and in `requirements.txt` for the Gradio-SDK `app.py` path)
 
 ## GitHub Actions CI/CD
 
-### Required Repository Secrets
+### Repository Secrets
 
-For the Docker build workflow to work properly in GitHub Actions, the following secrets must be configured in your repository settings (Settings → Secrets and variables → Actions):
+The workflows reference these secrets (Settings → Secrets and variables → Actions). No SSH key or personal GitHub token is needed, because all dependencies are public (`docker.yml` logs in to GHCR with the built-in `GITHUB_TOKEN`):
 
-1. **`DOCKER_HUB_USERNAME`** (Optional - only needed for Docker Hub pushes)
+1. **`HF_TOKEN`** - passed to the test steps in `tests.yml`
+
+2. **`CODECOV_TOKEN`** (Optional) - coverage upload in `tests.yml`
+
+3. **`DOCKER_HUB_USERNAME`** (Optional - only needed for Docker Hub pushes)
    - Your Docker Hub username
    - Required only if you want to push images to Docker Hub (on main branch)
 
-2. **`DOCKER_HUB_TOKEN`** (Optional - only needed for Docker Hub pushes)
+4. **`DOCKER_HUB_TOKEN`** (Optional - only needed for Docker Hub pushes)
    - Your Docker Hub access token
    - Generate at: https://hub.docker.com/settings/security
    - Required only if you want to push images to Docker Hub (on main branch)
@@ -281,11 +289,12 @@ For the Docker build workflow to work properly in GitHub Actions, the following 
 
 The project includes several GitHub Actions workflows:
 
-- **`tests.yml`** - Runs pytest test suite on every push/PR
-- **`code-quality.yml`** - Runs black and pylint checks
-- **`docker.yml`** - Builds and pushes Docker images:
-  - Builds on every push to main/dev branches and PRs
-  - Pushes to GitHub Container Registry (ghcr.io) for all branches
+- **`tests.yml`** - On pushes and PRs to main/dev, Python 3.10 and 3.11: `uv lock --check`, `uv sync --locked`, `make test-coverage` (unit tests) and `make test-integration`
+- **`code-quality.yml`** - black formatting check (blocking) and pylint (non-blocking)
+- **`docker.yml`** - Builds, smoke-tests and pushes Docker images:
+  - Builds on pushes to main/dev, `v*` tags and PRs to main
+  - Smoke tests the image: `mosaic --help`, imports of the scientific dependencies, the `mosaic-docker` wrapper, and the supervised web UI's `/healthz` and clean shutdown
+  - Pushes to GitHub Container Registry (ghcr.io) for pushed branches and tags (not PRs)
   - Pushes to Docker Hub (docker.io/mskmind/mosaic) only on main branch
 
 ### Docker Build Process

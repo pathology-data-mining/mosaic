@@ -68,13 +68,16 @@ Note that when installing via `uv sync`, the virtual environment will be created
 source .venv/bin/activate
 ```
 
-Alternatively, create a virtual environment mosaic-venv (in a subdirectory), activate it, and install the app directly from the repository:
+`uv sync` installs the exact versions recorded in `uv.lock`, including the public git dependencies Paladin (`https://github.com/kmboehm/paladin.git`, pinned commit) and Mussel (`mussel-pathology`, tag `v1.6.0`). No GitHub SSH key or token is needed.
+
+Alternatively, to create the virtual environment in another directory (e.g. `mosaic-venv`), point uv at it:
 
 ```bash
-uv venv mosaic-venv --python 3.11
+UV_PROJECT_ENVIRONMENT=mosaic-venv uv sync --python 3.11
 source mosaic-venv/bin/activate
-uv pip install git+https://github.com/kmboehm/paladin.git@main
 ```
+
+Installing the repository with `uv pip install` is not supported: the dependency overrides in `pyproject.toml` (`[tool.uv] override-dependencies`) apply only to `uv sync`/`uv lock`.
 
 ### Tesla P40 Environment
 
@@ -98,7 +101,7 @@ The bootstrap script lives at `scripts/setup_mosaic_p40_env.sh` and builds
 
 ## Deploying to Hugging Face Spaces
 
-This repository is configured for deployment on Hugging Face Spaces with Zero GPU support.
+The public Mosaic Space runs as a **Docker SDK** Space (`sdk: docker` in the front matter above): Hugging Face builds the image from the `Dockerfile`, whose command `mosaic` runs the web UI under a supervisor (`MOSAIC_SUPERVISE=1`).
 
 ### Prerequisites
 
@@ -107,20 +110,23 @@ This repository is configured for deployment on Hugging Face Spaces with Zero GP
 
 ### Deployment Steps
 
-1. Create a new Space on Hugging Face
-2. Select "Gradio" as the SDK
-3. Choose "Zero GPU" as the hardware option (if available)
-4. Clone this repository to your Space or push the code
-5. In your Space settings, add a secret named `HF_TOKEN` with your Hugging Face access token
-6. The app will automatically start and download the necessary models on first run
+1. Create a new Space on Hugging Face with the Docker SDK and GPU hardware (the app has T4-specific settings)
+2. In your Space settings, add a secret named `HF_TOKEN` with your Hugging Face access token
+3. Add the Space as a git remote and deploy the current commit:
+
+    ```bash
+    git remote add hf git@hf.co:spaces/<user>/<space>
+    scripts/deploy_hf_space.sh hf
+    ```
+
+    The GitHub history contains a large file the Space repository rejects, so the script pushes a commit with the same file tree on top of the Space's own history. Its `Source-Commit:` trailer records the GitHub commit, which the app reports as `mosaic_commit`.
+4. After the rebuild, `https://<space-host>/healthz` reports health, the GPU queue, memory use and `mosaic_commit`; check that it matches the commit you deployed
+
+The maintainers deploy to a staging Space first and then to production. `scripts/hf_space_e2e.py` (`make e2e-hf-space`) checks a deployed Space end to end with a real browser and a full analysis of a public TCGA slide; see [scripts/README.md](scripts/README.md).
 
 ### Zero GPU Configuration
 
-The app uses the `@spaces.GPU` decorator to allocate GPU resources only when needed for inference. This allows efficient use of Zero GPU resources on Hugging Face Spaces. The GPU is automatically allocated when:
-
-- Processing tissue segmentation
-- Extracting features with CTransPath and Optimus models
-- Running Aeon and Paladin model inference
+`app.py` and `requirements.txt` are an alternative entry point for a Gradio-SDK Space on ZeroGPU hardware; the Docker Space does not use them. There, the `@spaces.GPU` decorator allocates the GPU only for feature extraction (CTransPath and Optimus) and Aeon/Paladin inference (60 s per call for free users, 300 s for PRO users); tissue segmentation runs without the GPU. Outside ZeroGPU the decorator does nothing.
 
 ## Usage
 
@@ -193,9 +199,10 @@ These options apply when using `--slide-path` for single slide processing:
 
 ##### Performance & Processing
 
-- `--num-workers N`: Number of workers for feature extraction (default: 4)
-  - Increase for faster processing (e.g., 8-16) if you have sufficient CPU/memory
-  - Decrease (e.g., 2-4) if encountering memory issues
+- `--num-workers N`: DataLoader workers for tile feature extraction (default: 4)
+  - On most GPUs at least 8 workers are used (`max(N, 8)`), so only values above 8 change anything
+  - On a T4 or ZeroGPU the hardware defaults (4 and 0 workers) are used regardless
+  - Aeon and Paladin inference always use 0 workers (the features are already in memory)
 
 ##### Model Management
 
@@ -225,7 +232,7 @@ If setting port to run in server mode, you may check for available ports using `
 ### Notes
 
 - The first time you run the application, it will download the necessary models from HuggingFace. This may take some time depending on your internet connection.
-- The models are downloaded to a directory named `data` relative to where you run the application.
+- The models are downloaded to the Hugging Face cache (`$HF_HOME/hub`, default `~/.cache/huggingface/hub`) at the revisions pinned in `src/mosaic/model_versions.py`.
 
 ## Output Files
 
@@ -319,12 +326,12 @@ This is useful for offline processing or when you know models are already cached
 
 ### Adjusting Performance
 
-You can control the number of workers for feature extraction to balance between speed and memory usage:
+On GPUs other than a T4 or ZeroGPU you can raise the number of tile-extraction workers above the minimum of 8 if you have spare CPU cores:
 
 ```bash
 mosaic --slide-path /path/to/slide.svs \
        --output-dir /path/to/output \
-       --num-workers 8
+       --num-workers 16
 ```
 
 ### Running in Server Mode
@@ -565,7 +572,7 @@ If you encounter authentication errors when downloading models:
 
 If you encounter GPU out-of-memory errors:
 
-1. Reduce the number of workers: `--num-workers 2`
+1. Run one analysis at a time on the GPU (the web UI does this automatically on a T4)
 2. Process slides sequentially instead of in batch
 3. Consider using a GPU with more memory
 
@@ -600,20 +607,21 @@ Here are the main Makefile targets:
 - `make install-dev` - Install development dependencies using uv
 
 ### Testing
-- `make test` - Run all tests
-- `make test-fast` - Run tests without coverage (faster)
-- `make test-coverage` - Run tests with detailed coverage report
+- `make test` - Run unit tests, then integration tests
+- `make test-fast` - Run unit tests without coverage (faster)
+- `make test-coverage` - Run unit tests with detailed coverage report
 - `make test-ui` - Run only UI tests
 - `make test-cli` - Run only CLI tests
 - `make test-verbose` - Run tests with verbose output and show print statements
 - `make test-specific` - Run specific test (usage: `make test-specific TEST=tests/test_cli.py::TestClass::test_method`)
-- `make test-watch` - Run tests in watch mode (requires pytest-watch)
-
 - `make test-integration` - Run the Gradio UI/CLI integration tests (real server, mocked models; runs in CI)
+- `make test-e2e` / `make test-e2e-headed` - Run end-to-end browser tests (GPU, models and test slide; `--e2e`)
+- `make test-e2e-slurm` / `make test-e2e-slurm-firefox` - Submit the end-to-end tests to SLURM
+- `make e2e-hf-space` - End-to-end check of the deployed HF Space (needs only Playwright)
 
 #### Golden-value regression tests
 
-`tests/e2e/test_golden.py` pins actual Aeon and Paladin numbers (tolerance 2e-3) on public TCGA slides, so any change to dependencies, model weights or the pipeline that shifts results fails. It needs a GPU node:
+`tests/e2e/test_golden.py` pins actual Aeon and Paladin numbers (tolerance 2e-3) on public TCGA slides (plus one internal slide, skipped where it is not available), so any change to dependencies, model weights or the pipeline that shifts results fails. It needs a GPU node:
 
 ```bash
 pytest tests/e2e/test_golden.py --e2e -v
@@ -642,7 +650,7 @@ pytest tests/e2e/test_golden.py --e2e --update-golden
 - `make run-batch` - Run batch analysis from CSV (usage: `make run-batch CSV=settings.csv OUTPUT=output_dir [ARGS="--extra-args"]`)
 
 ### Docker
-- `make docker-build` - Build Docker image
+- `make docker-build` - Build Docker image (`mskmind/mosaic:latest`, via `build.sh`; no credentials needed)
 - `make docker-build-no-cache` - Build Docker image without cache
 - `make docker-run` - Run Docker container (web UI mode)
 - `make docker-run-cli` - Run Docker container with mosaic CLI (usage: `make docker-run-cli ARGS="--help"`)
@@ -661,6 +669,7 @@ pytest tests/e2e/test_golden.py --e2e --update-golden
 
 ### Model Management
 - `make download-models` - Download required models from HuggingFace
+- `make gen-pkl-configs`, `make upload-paladin-models`, `make update-model-map`, `make sync-paladin-models` - Paladin model maintenance (`PROJECT=<name>`; see `scripts/sync_paladin_models.py`)
 
 ### Documentation
 - `make docs-requirements` - Show what needs to be documented

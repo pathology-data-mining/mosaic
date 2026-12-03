@@ -27,7 +27,7 @@ make install
 ```
 
 ### `make install-dev`
-Install all dependencies including development tools (pytest, ruff, etc.).
+Install all dependencies including development tools (pytest, pylint, black, playwright, etc.).
 ```bash
 make install-dev
 ```
@@ -35,22 +35,47 @@ make install-dev
 ## Testing
 
 ### `make test`
-Run full test suite with coverage reporting.
+Run the unit tests (`tests/`, with coverage from the pytest defaults in `pyproject.toml`), then the integration tests (`integration/`).
 ```bash
 make test
 ```
 
 ### `make test-fast`
-Run tests without coverage (faster execution).
+Run the unit tests without coverage (faster execution).
 ```bash
 make test-fast
 ```
 
 ### `make test-coverage`
-Run tests with detailed coverage report (terminal + HTML).
+Run the unit tests with detailed coverage report (terminal + HTML). CI runs this.
 ```bash
 make test-coverage
 # View HTML report at: htmlcov/index.html
+```
+
+### `make test-integration`
+Run the integration tests in `integration/`: a real Gradio server with the models mocked (no GPU needed). CI runs this.
+```bash
+make test-integration
+```
+
+### `make test-e2e` / `make test-e2e-headed`
+Run the end-to-end tests in `tests/e2e/` (`--e2e`; needs a GPU, the models and the test slide). `-headed` shows the browser window.
+```bash
+make test-e2e
+```
+The golden-value tests (`tests/e2e/test_golden.py`) are part of this suite; re-record them after an intended change with `pytest tests/e2e/test_golden.py --e2e --update-golden`.
+
+### `make test-e2e-slurm` / `make test-e2e-slurm-firefox`
+Submit the end-to-end tests to SLURM (`sbatch scripts/submit_e2e_test.sh`); logs go to `logs/`.
+```bash
+make test-e2e-slurm
+```
+
+### `make e2e-hf-space`
+Run the end-to-end check of the deployed Hugging Face Space (`scripts/hf_space_e2e.py`; needs only Playwright). Output goes to `hf_e2e_out/`.
+```bash
+make e2e-hf-space
 ```
 
 ### `make test-ui`
@@ -147,43 +172,44 @@ make run-batch CSV=data/settings.csv OUTPUT=output/
 ## Docker
 
 ### `make docker-build`
-Build Docker image for Mosaic.
+Build Docker image for Mosaic by running `./build.sh`, which always tags `mskmind/mosaic:latest`. No SSH key or GitHub token is needed (all dependencies are public).
 ```bash
 make docker-build
-
-# Build with custom tag
-make docker-build DOCKER_TAG=v1.0.0
-
-# Build with custom image name
-make docker-build DOCKER_IMAGE_NAME=my-mosaic DOCKER_TAG=latest
 ```
 
 ### `make docker-build-no-cache`
-Build Docker image without using cache (useful for clean builds).
+Build Docker image without using cache (useful for clean builds). This target honours `DOCKER_IMAGE_NAME` and `DOCKER_TAG`.
 ```bash
 make docker-build-no-cache
+
+# Build with custom image name and tag
+make docker-build-no-cache DOCKER_IMAGE_NAME=my-mosaic DOCKER_TAG=v1.0.0
 ```
 
 ### `make docker-run`
-Run Docker container in web UI mode.
+Run Docker container in web UI mode (requires `HF_TOKEN`). The image's default command runs the UI under the supervisor.
 ```bash
 make docker-run
 # Access at http://localhost:7860
 ```
 
-### `make docker-run-single`
-Run Docker container to process a single slide.
+### `make docker-run-cli`
+Run the `mosaic` CLI in the container with arbitrary arguments.
 ```bash
-# Place your slide in ./data directory first
-make docker-run-single SLIDE=my_slide.svs
+make docker-run-cli ARGS="--help"
+```
+
+### `make docker-run-single`
+Run Docker container to process a single slide. The slide's directory is mounted read-only.
+```bash
+make docker-run-single SLIDE=path/to/my_slide.svs
 # Results will be in ./output directory
 ```
 
 ### `make docker-run-batch`
-Run Docker container for batch processing.
+Run Docker container for batch processing. The CSV's directory is mounted read-only, so slide paths in the CSV must resolve inside it.
 ```bash
-# Place CSV and slides in ./data directory
-make docker-run-batch CSV=settings.csv
+make docker-run-batch CSV=path/to/settings.csv
 # Results will be in ./output directory
 ```
 
@@ -194,16 +220,15 @@ make docker-shell
 ```
 
 ### `make docker-tag`
-Tag Docker image for pushing to a registry.
+Tag `$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)` as `$(DOCKER_REGISTRY)/$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)` (defaults: `docker.io/mskmind/mosaic:latest`).
 ```bash
-make docker-tag DOCKER_REGISTRY=docker.io/myusername
+make docker-tag DOCKER_REGISTRY=ghcr.io
 ```
 
 ### `make docker-push`
-Push Docker image to registry.
+Tag (as above) and push the image. CI normally does this (`.github/workflows/docker.yml`).
 ```bash
-# Set your registry first
-make docker-push DOCKER_REGISTRY=docker.io/myusername DOCKER_TAG=latest
+make docker-push DOCKER_REGISTRY=ghcr.io DOCKER_TAG=latest
 ```
 
 ### `make docker-clean`
@@ -247,12 +272,29 @@ make download-models
 # Note: Models are automatically downloaded on first run
 ```
 
+## Paladin Model Sync
+
+Maintainer targets wrapping `scripts/sync_paladin_models.py` (usage: `PROJECT=<name>`):
+
+- `make gen-pkl-configs PROJECT=...` - Generate Hydra pkl configs for SLURM export
+- `make upload-paladin-models PROJECT=...` - Upload pkl files to the HF model repo
+- `make update-model-map PROJECT=...` - Update `paladin_model_map.csv` and push to HF
+- `make sync-paladin-models PROJECT=...` - Run the upload and update-map phases
+
+After changing the HF model repository, update the pinned revision in `src/mosaic/model_versions.py` and re-run the golden-value tests.
+
 ## CI/CD
 
 ### `make ci-test`
-Run complete CI test suite (install deps, test with coverage, lint).
+Install dev dependencies, run the unit tests with coverage, and check formatting (no pylint).
 ```bash
 make ci-test
+```
+
+### `make ci-test-strict`
+Same as `ci-test` plus pylint.
+```bash
+make ci-test-strict
 ```
 
 ### `make ci-docker`
@@ -302,7 +344,7 @@ make lock
 ## Git Hooks
 
 ### `make pre-commit-install`
-Install pre-commit hooks that run lint, format-check, and test-fast before each commit.
+Install a git pre-commit hook that runs `make format-check test-fast` before each commit.
 ```bash
 make pre-commit-install
 ```
@@ -380,15 +422,14 @@ make clean
 # Run full CI suite
 make ci-test
 
-# Build Docker image
-make docker-build DOCKER_TAG=v1.0.0
-
-# Test Docker image
+# Build and test a tagged Docker image
+make docker-build-no-cache DOCKER_TAG=v1.0.0
 make docker-run DOCKER_TAG=v1.0.0
 
 # Push to registry
 make docker-push DOCKER_REGISTRY=your-registry DOCKER_TAG=v1.0.0
 ```
+Pushing a `v*` git tag also makes CI build and push the image to GHCR.
 
 ### Processing slides
 ```bash
@@ -403,23 +444,16 @@ make run-batch CSV=data/batch_settings.csv OUTPUT=results/
 
 # Using Docker
 make docker-build
-make docker-run-batch CSV=batch_settings.csv
+make docker-run-batch CSV=path/to/batch_settings.csv
 ```
 
 ## Customization
 
-You can customize Makefile behavior by setting environment variables or editing the Makefile:
+You can customize Makefile variables on the command line (the Makefile assigns them with `:=`, so exported environment variables do not override them) or by editing the Makefile:
 
 ```bash
-# Custom Docker registry
-export DOCKER_REGISTRY=my-registry.com/username
-
-# Custom image name
-export DOCKER_IMAGE_NAME=my-custom-mosaic
-
-# Then use make commands as normal
-make docker-build
-make docker-push
+make docker-build-no-cache DOCKER_IMAGE_NAME=my-custom-mosaic DOCKER_TAG=dev
+make docker-push DOCKER_IMAGE_NAME=my-custom-mosaic DOCKER_TAG=dev DOCKER_REGISTRY=my-registry.com
 ```
 
 ## Troubleshooting

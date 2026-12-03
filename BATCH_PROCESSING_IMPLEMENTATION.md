@@ -1,5 +1,7 @@
 # Batch Processing Optimization - Implementation Summary
 
+> **Historical (January 2026).** Some APIs below no longer exist: `mosaic.batch_analysis` / `analyze_slides_batch()` and `analyze_slide_with_models()` were replaced by `model_manager.load_all_models()` plus `analyze_slide(..., model_cache=...)` (see `cli/runners.py` and `ui/pipeline.py`). See ARCHITECTURE.md for the current structure.
+
 ## Overview
 
 Successfully implemented batch processing optimization for Mosaic slide analysis that reduces model loading overhead by ~90% and provides 25-45% overall speedup for multi-slide batches.

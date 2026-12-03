@@ -28,7 +28,16 @@ you want to run the Mosaic app.  For instructions, see
 1. Pull the image into your local Docker repository
 
 ```bash
-docker pull docker.io/tomp/mosaic-gradio
+docker pull docker.io/mskmind/mosaic
+```
+
+Images are built by CI (`.github/workflows/docker.yml`): `docker.io/mskmind/mosaic:latest`
+from the `main` branch, and `ghcr.io/pathology-data-mining/mosaic:<branch>` for pushed
+branches. To build locally instead (no GitHub credentials are needed; all
+dependencies are public and installed exactly from `uv.lock`):
+
+```bash
+docker build -t mskmind/mosaic:latest .   # or: make docker-build
 ```
 
 2. Set the HF_TOKEN to your HuggingFace access token
@@ -59,17 +68,25 @@ export HF_TOKEN="TOKEN-FROM-HUGGINGFACE"
 docker run -it \
     --gpus=all --runtime=nvidia \
     --env HF_TOKEN=${HF_TOKEN} \
-    --shm-size=500m \
+    --shm-size=3G \
     -p 7860:7860 \
-    tomp/mosaic-gradio
+    mskmind/mosaic
 ```
 
 2. Access the webapp at the URL [http://localhost:7860/](http://localhost:7860)
 
+The image's default command is `mosaic`, and the image sets `MOSAIC_SUPERVISE=1`, so
+the web UI runs under a supervisor that restarts it after a fatal CUDA error or a
+stalled analysis. `http://localhost:7860/healthz` reports `ok` (HTTP 200) or
+`unhealthy` (503). To run a CLI command instead, put it after the image name
+(e.g. `mskmind/mosaic mosaic --help`); the image has no `ENTRYPOINT`.
+
 
 *. You can also start up the docker container using the `run_mosaic_docker.sh` script
-in this repo.  That executes the `docker run` command (shown above) for you, and lets 
+in this repo.  That executes a similar `docker run` command for you, and lets
 you specify the port you want to use to access the app (if 7860 is not available).
+Note that the script currently runs the older `tomp/mosaic-gradio` image (set
+`DOCKER_NAME` in the script to use `mskmind/mosaic`).
 
 To run it, you would just execute
 
@@ -120,6 +137,8 @@ The `mosaic-docker` wrapper script:
 - Automatically mounts input slide directories and output directories into the container
 - Passes through all Mosaic CLI arguments
 - Handles the HF_TOKEN environment variable
+- Mounts your Hugging Face cache (`$HF_HOME`, default `~/.cache/huggingface`) so models are downloaded once
+- Uses `mskmind/mosaic:latest` by default (override with `DOCKER_IMAGE_REPO` / `DOCKER_IMAGE_TAG`) and pulls it before each run (skip with `MOSAIC_DOCKER_SKIP_PULL=1`)
 - Detects and uses GPU support if available (falls back to CPU if not)
 
 **Note**: When using `--slide-csv`, the script mounts the directory containing the CSV file.
@@ -136,5 +155,6 @@ the CSV to use relative paths or run the docker command directly with additional
 ### Notes
 
 - After you start up the application, it will download the necessary models from
-HuggingFace. This may take some time (up to a few minutes) depending on your
-internet connection.
+HuggingFace (at the revisions pinned in `src/mosaic/model_versions.py`). This may
+take some time (up to a few minutes) depending on your internet connection. The web
+UI starts first and downloads the models in the background.

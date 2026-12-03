@@ -8,12 +8,9 @@ NOTE: This is NOT used for Docker SDK deployments. For Docker deployments,
 the Dockerfile handles all dependency installation and uses the 'mosaic'
 CLI command as the entrypoint.
 
-Runtime dependency installation (via pip) is required for ZeroGPU deployment
-because:
-1. Paladin is a private repository requiring GH_TOKEN authentication
-2. requirements.txt is processed before the app starts and doesn't have
-   access to secrets
-3. ZeroGPU Spaces use Gradio SDK which expects runtime installation
+Dependencies, including Paladin and Mussel (public git repositories pinned
+to exact revisions), are installed from requirements.txt when the Space is
+built; nothing is installed at runtime except optional flash-attn.
 """
 
 import os
@@ -65,14 +62,6 @@ if __name__ == "__main__":
             )
         except Exception:
             pass  # Flash-attn is optional, continue without it
-
-    # Install Paladin from GitHub
-    GIT_TOKEN = os.environ.get("GH_TOKEN")
-    if GIT_TOKEN:
-        subprocess.run(
-            f"pip install git+https://{GIT_TOKEN}@github.com/pathology-data-mining/paladin.git@dev",
-            shell=True,
-        )
 
     # Download models and initialize cancer subtype mappings
     download_and_process_models()

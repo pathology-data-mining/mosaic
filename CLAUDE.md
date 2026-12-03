@@ -1,6 +1,6 @@
 # CLAUDE.md - AI Assistant Guide for Mosaic
 
-**Last Updated**: 2026-01-21
+**Last Updated**: 2026-12-03
 **Repository**: Mosaic - H&E Whole Slide Image Cancer Subtype and Biomarker Inference
 
 This document provides AI assistants with comprehensive information about the Mosaic codebase structure, development workflows, and key conventions.
@@ -29,22 +29,23 @@ This document provides AI assistants with comprehensive information about the Mo
 **Mosaic** is a production-grade deep learning pipeline for analyzing H&E whole slide images (WSIs) to predict:
 
 1. **Cancer Subtypes** using the Aeon model (100+ cancer types)
-2. **Biomarkers** using the Paladin model suite (cancer subtype-specific)
+2. **Biomarkers** using the Paladin model suite (default: pan-cancer Paladin-ATS weights; subtype-specific weights selectable)
 
 ### Key Features
 
 - **Multi-interface**: Web UI (Gradio), CLI (single/batch), programmatic API
 - **Hardware-aware**: Auto-detects ZeroGPU (H100), T4, or standard GPUs
 - **Batch optimization**: Models loaded once and reused across slides (1.25x-1.45x speedup)
-- **Production-ready**: Docker deployment, HuggingFace Spaces support, comprehensive testing
+- **Reproducible**: pinned dependencies (`uv.lock`) and model revisions, seeded tile subsampling, provenance recorded with every result, golden-value tests
+- **Production-ready**: Docker image (HF Spaces Docker SDK), supervised web UI with `/healthz`, shared-GPU queue, comprehensive testing
 
 ### Technology Stack
 
 - **Language**: Python 3.10-3.11
 - **Package Manager**: `uv` (Astral)
-- **Web Framework**: Gradio 6.0+
-- **Deep Learning**: PyTorch 2.0+, Lightning 2.6+
-- **WSI Processing**: OpenSlide, Mussel (tissue segmentation & feature extraction)
+- **Web Framework**: Gradio 5.x (`>=5.49,<6`; 5.50.0 in `uv.lock`)
+- **Deep Learning**: PyTorch (`>=2.0,<2.11`), Lightning 2.6+
+- **WSI Processing**: Mussel (tissue segmentation, feature extraction, and WSI reading via its backend, tiffslide by default)
 - **Models**: CTransPath, Optimus (feature extraction), Aeon (subtyping), Paladin (biomarkers)
 
 ---
@@ -54,69 +55,101 @@ This document provides AI assistants with comprehensive information about the Mo
 ```
 mosaic/
 ├── src/mosaic/                     # Main application code
-│   ├── gradio_app.py              # CLI entry point (230 lines)
-│   ├── analysis.py                # Core slide analysis pipeline (500+ lines)
-│   ├── model_manager.py           # Model caching & memory management (286 lines)
-│   ├── hardware.py                # GPU detection & optimization (85 lines)
-│   ├── data_directory.py          # Data path management
+│   ├── launcher.py                # `mosaic` console script: supervisor or gradio_app
+│   ├── supervisor.py              # Runs the web UI as a child process, restarts it
+│   ├── gradio_app.py              # Mode routing (single slide / batch / web UI)
+│   ├── cli/
+│   │   ├── args.py               # Argument parser
+│   │   └── runners.py            # Single-slide and batch CLI runs (+ run_metadata.json)
+│   ├── analysis.py                # Core slide analysis pipeline
+│   ├── model_manager.py           # ModelCache: load-once model caching
+│   ├── model_download.py          # HF model/metadata download + subtype maps
+│   ├── model_versions.py          # Pinned HF model revisions
+│   ├── data_directory.py          # Model data / TCGA cache path management
+│   ├── settings.py                # Slide settings (no Gradio); Paladin weights ats|subtype
+│   ├── hardware.py                # GPU detection & hardware-specific defaults
+│   ├── health.py                  # /healthz, CUDA probe, wedged-run watchdog, release_memory
+│   ├── gpu_queue.py               # FIFO GPU slots, queue position/ETA, one run per user
+│   ├── run_control.py             # Cancel / closed tab / time limits (tqdm hook)
+│   ├── maintenance.py             # Reaps stale per-session folders
+│   ├── slide_validation.py        # Rejects unreadable uploaded slides
+│   ├── build_info.py              # Code/model provenance for results
+│   ├── tcga.py                    # TCGA/GDC slide fetch + results cache
+│   ├── user_storage.py            # Per-user slide storage + quota (HF Spaces)
+│   ├── user_results.py            # Per-user saved results (HF Spaces)
+│   ├── telemetry/                 # Usage/cost/failure telemetry (web UI only)
 │   ├── inference/                 # Model inference modules
 │   │   ├── aeon.py               # Cancer subtype prediction
 │   │   ├── paladin.py            # Biomarker prediction
-│   │   └── data.py               # Inference data structures
+│   │   └── data.py               # Inference data structures, seeded tile subsampling
 │   └── ui/                        # Web interface modules
-│       ├── app.py                # Gradio interface (474 lines)
-│       └── utils.py              # UI utilities (OncoTree, CSV validation)
+│       ├── app.py                # Gradio interface, /healthz route
+│       ├── pipeline.py           # analyze_slides() generator, model/subtype state
+│       ├── user_tabs.py          # My Files / My Results tabs
+│       ├── oauth.py              # HF OAuth flow for the Docker SDK Space
+│       └── utils.py              # UI utilities (OncoTree, settings validation)
 │
-├── tests/                          # Test suite (pytest)
+├── tests/                          # Unit tests (pytest; gradio, mussel, HF hub mocked)
 │   ├── conftest.py                # Pytest configuration & mocks
-│   ├── test_cli.py                # CLI argument parsing tests
-│   ├── test_gradio_app.py         # Gradio interface tests
-│   ├── test_model_manager.py      # Model caching tests
-│   ├── test_ui_*.py               # UI component tests
-│   ├── test_regression_*.py       # End-to-end regression tests
+│   ├── test_*.py                  # Unit tests per module
 │   ├── benchmark_*.py             # Performance benchmarks
-│   └── inference/                 # Inference module tests
+│   ├── inference/                 # Inference module tests
+│   ├── telemetry/                 # Telemetry tests
+│   └── e2e/                       # GPU end-to-end + golden-value tests (--e2e)
 │
-├── scripts/                        # Utility scripts
-│   ├── export_aeon_checkpoint.py
-│   └── verify_aeon_results.py
+├── integration/                    # Real Gradio server, models mocked (make test-integration)
+│
+├── scripts/                        # Utility scripts (see scripts/README.md)
+│   ├── deploy_hf_space.sh         # Deploy current commit to an HF Space remote
+│   ├── hf_space_e2e.py            # Scheduled e2e health check of the live Space
+│   ├── build_paladin_ats_map.py   # Generates data/paladin_ats_model_map.csv
+│   ├── sync_paladin_models.py     # Paladin model upload / model-map sync
+│   └── ...                        # Aeon export/verification, telemetry report, SLURM e2e
 │
 ├── data/                          # Model metadata & mappings
-│   ├── paladin_model_map.csv     # Cancer subtype → model mapping
+│   ├── paladin_model_map.csv     # Cancer subtype → panel + subtype-specific models
+│   ├── paladin_ats_model_map.csv # (subtype, target) → Paladin-ATS models
 │   ├── sex_original_to_idx.csv
 │   ├── tissue_site_original_to_idx.csv
 │   └── metadata/                  # Model-specific metadata
 │
 ├── .github/workflows/             # CI/CD automation
-│   ├── tests.yml                 # Test pipeline (Python 3.10, 3.11)
+│   ├── tests.yml                 # Unit + integration tests (Python 3.10, 3.11)
 │   ├── code-quality.yml          # Black & Pylint checks
-│   └── docker.yml                # Docker build & push to GHCR/Docker Hub
+│   └── docker.yml                # Docker build, smoke tests, push to GHCR/Docker Hub
 │
-├── pyproject.toml                 # Project configuration (uv/pip)
-├── Makefile                       # Development commands (264 lines, 40+ targets)
-├── Dockerfile                     # Container definition (multi-stage build)
-├── app.py                         # HuggingFace Spaces entry point
-├── README.md                      # User documentation (430 lines)
+├── pyproject.toml                 # Project configuration (uv)
+├── uv.lock                        # Locked dependency versions
+├── Makefile                       # Development commands
+├── Dockerfile                     # Container definition (single stage, digest-pinned base)
+├── mosaic-docker                  # CLI wrapper for running the image
+├── app.py                         # Gradio-SDK/ZeroGPU entry point (not used by the Docker Space)
+├── requirements.txt               # Dependencies for the Gradio-SDK path (app.py)
+├── README.md                      # User documentation
 ├── ARCHITECTURE.md                # Code organization guide
 ├── CONTRIBUTING.md                # Developer guide
-└── BATCH_PROCESSING_IMPLEMENTATION.md  # Batch optimization details
+└── BATCH_PROCESSING_IMPLEMENTATION.md  # Historical write-up of batch optimization
 ```
 
 ### Source Code Organization
 
 **Module Hierarchy:**
 ```
-mosaic.gradio_app:main()
-  ├── download_and_process_models()
-  ├── analyze_slide() [from analysis]
-  │     ├── segment_tissue() [from mussel]
-  │     ├── get_features() [CTransPath, Optimus]
-  │     ├── filter_features() [Marker Classifier]
-  │     ├── run_aeon() [from inference]
-  │     └── run_paladin() [from inference]
-  └── launch_gradio() [from ui]
-        ├── analyze_slides() [batch coordinator]
-        └── validate_settings() [from ui.utils]
+mosaic.launcher:main()               # `mosaic` console script
+  ├── supervisor.supervise()         # if MOSAIC_SUPERVISE=1 and a UI launch
+  │     └── python -m mosaic.gradio_app (child, restarted on abnormal exit)
+  └── gradio_app.main()              # otherwise
+        ├── download_metadata() / download_and_process_models() [model_download]
+        ├── cli.runners.run_single_slide() / run_batch()
+        │     └── analyze_slide() [analysis]
+        │           ├── segment_tissue() [mussel]
+        │           ├── get_features() [CTransPath, Optimus; mussel]
+        │           ├── filter_features() [Marker Classifier; mussel]
+        │           ├── run_aeon() [inference]
+        │           └── run_paladin() [inference]
+        └── launch_gradio() [ui.app]
+              ├── analyze_slides() [ui.pipeline] → gpu_queue, run_control, analyze_slide()
+              └── validate_settings() [ui.utils]
 ```
 
 ---
@@ -127,53 +160,48 @@ mosaic.gradio_app:main()
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `gradio` | >=6.0.0 | Web UI framework |
-| `torch` | >=2.0.0 | Deep learning backend |
+| `gradio[oauth]` | >=5.49.0,<6.0.0 (5.50.0 locked) | Web UI framework (6.x avoided: gr.Dataframe bugs) |
+| `torch` | >=2.0.0,<2.11 (uv override; 2.10.0 locked) | Deep learning backend |
 | `lightning` | >=2.6.0 | PyTorch trainer |
-| `mussel[torch-gpu]` | git | Tissue segmentation & feature extraction |
-| `paladin` | git (private) | Biomarker prediction models |
-| `openslide-python` | - | Whole slide image reading |
-| `huggingface-hub` | - | Model downloading |
+| `mussel-pathology[torch-gpu]` | git tag v1.6.0 | Tissue segmentation, feature extraction, WSI reading |
+| `paladin` | git commit 3686f49 | Biomarker prediction models |
+| `huggingface-hub` | (via deps) | Model downloading |
 | `loguru` | >=0.7.3 | Enhanced logging |
 
 ### Development Dependencies
 
 | Package | Purpose |
 |---------|---------|
-| `black` | Code formatting (PEP 8) |
+| `black` (==25.12.0) | Code formatting (PEP 8) |
 | `pylint` | Linting |
 | `pytest` | Test framework |
 | `pytest-cov` | Coverage reporting |
 | `pytest-mock` | Test mocking |
+| `pytest-timeout` | Timeouts for SLURM e2e runs |
+| `playwright`, `pytest-playwright` | Browser e2e tests |
 
-### Private Dependencies
+### Git Dependencies (public)
 
-**Important**: This project depends on two private repositories:
+Both git dependencies are public HTTPS repositories pinned to exact revisions in
+`[tool.uv.sources]`; `uv.lock` records the resolved commits. No SSH key or
+GitHub token is needed to install or to build the Docker image.
 
-1. **Paladin** (`ssh://git@github.com/pathology-data-mining/paladin.git@dev`)
-   - Biomarker prediction models
-   - Requires SSH key or GH_TOKEN
+1. **Paladin**: `https://github.com/kmboehm/paladin.git`, commit `3686f49e8cfe709694905056ccb39f8c9ea9f95b`
+2. **Mussel** (`mussel-pathology`): `https://github.com/pathology-data-mining/Mussel.git`, tag `v1.6.0`
 
-2. **Mussel** (`https://github.com/pathology-data-mining/Mussel.git@mosaic-dev`)
-   - Tissue segmentation and feature extraction
-   - Public repository
-
-**Installation Methods:**
+**Installation:**
 ```bash
-# Local dev (SSH)
-uv sync
-
-# Docker build (token-based)
-GH_TOKEN=<token> docker build --secret id=GH_TOKEN .
+uv sync                 # local dev (exact versions from uv.lock)
+docker build -t mosaic .   # Docker image (runs `uv sync --frozen --no-dev`)
 ```
 
 ---
 
 ## Development Workflows
 
-### Makefile Targets (40+ commands)
+### Makefile Targets
 
-The Makefile is the primary interface for development tasks. Key targets:
+The Makefile is the primary interface for development tasks (`make help` lists all). Key targets:
 
 #### Installation & Setup
 ```bash
@@ -183,13 +211,17 @@ make install-dev        # Production + development dependencies
 
 #### Testing (Most Common)
 ```bash
-make test               # Run all tests with coverage
-make test-fast          # Without coverage (2-3x faster)
-make test-coverage      # Detailed coverage + HTML report
+make test               # Unit tests (tests/) then integration tests (integration/)
+make test-fast          # Unit tests without coverage
+make test-coverage      # Unit tests, coverage + HTML report (CI)
+make test-integration   # Real Gradio server, models mocked (CI)
 make test-ui            # UI component tests only
 make test-cli           # CLI routing tests only
 make test-verbose       # With print statements (-s flag)
 make test-specific TEST=tests/test_file.py::test_name  # Single test
+make test-e2e           # GPU end-to-end tests (tests/e2e, --e2e)
+make test-e2e-slurm     # Submit e2e tests to SLURM
+make e2e-hf-space       # E2e check of the deployed HF Space (Playwright only)
 ```
 
 #### Code Quality
@@ -211,10 +243,11 @@ make run-batch CSV=settings.csv OUTPUT=dir/    # Batch processing CLI
 
 #### Docker Workflows
 ```bash
-make docker-build       # Build with SSH forwarding
+make docker-build       # Build mskmind/mosaic:latest via ./build.sh (no credentials needed)
 make docker-run         # Run web UI container
+make docker-run-single SLIDE=path.svs   # Single slide in a container
 make docker-shell       # Interactive shell in container
-make docker-push        # Push to registries
+make docker-push        # Tag and push to $(DOCKER_REGISTRY)
 make docker-prune       # Clean build cache
 ```
 
@@ -253,9 +286,38 @@ make pre-commit-uninstall  # Remove hooks
 2. **Hardware Abstraction**: `hardware.py` provides centralized GPU detection
 3. **Model Caching**: `model_manager.py` implements load-once-reuse-many pattern
 4. **Batch Optimization**: Automatic batch mode for multi-slide processing
-5. **Backward Compatibility**: Original functions unchanged, batch functions parallel
+5. **Backward Compatibility**: `analyze_slide()` takes an optional `model_cache`; without one it loads models itself
+6. **Reproducibility**: pinned model revisions, seeded tile subsampling, provenance with every result
 
 ### Key Modules
+
+#### `src/mosaic/launcher.py` + `supervisor.py` - Entry Point & Supervision
+- The `mosaic` console script is `mosaic.launcher:main` (pyproject). It is import-light on purpose.
+- If `MOSAIC_SUPERVISE=1` (set in the Dockerfile) and argv is a UI launch (no `--slide-path`, `--slide-csv`, `--download-models-only`, `--version`, `--help`), it runs `supervisor.supervise()`; otherwise it calls `mosaic.gradio_app:main`.
+- The supervisor runs the UI as a child (`python -m mosaic.gradio_app`), restarts it on abnormal exit with backoff (gives up after more than 5 restarts in 30 min; exit 0 and usage errors (exit 2) are not restarted), forwards SIGTERM/SIGINT, and reaps orphaned processes when it is PID 1.
+- `python -m mosaic.gradio_app` (Makefile `run-*` targets) and `app.py` bypass the supervisor.
+
+#### `src/mosaic/health.py` - Self-Healing
+- `/healthz` (mounted in `ui/app.py`) returns `ok` (200) or `unhealthy` (503) with GPU queue state, memory and `mosaic_commit`.
+- Marks the process unhealthy after a fatal CUDA error (`cuda_usable()` probe) or a wedged analysis (no progress for `MOSAIC_WEDGED_MINUTES`, default 60); under the supervisor the process then exits and is restarted.
+- `release_memory()` returns freed host heap memory to the OS (`gc.collect()` + glibc `malloc_trim`) after analyses.
+
+#### `src/mosaic/gpu_queue.py` + `run_control.py` - Sharing the GPU (web UI)
+- `gpu_queue`: FIFO admission with `DEFAULT_CONCURRENCY_LIMIT` slots (1 on T4), at most `MOSAIC_MAX_GPU_WAITING` (10) waiting; waiters see queue position and an ETA; one GPU run per user (owner). Cached TCGA results skip the queue.
+- `run_control`: `RunControl` checked at each pipeline stage and on every tqdm step (hook on `gradio.helpers.Progress.__next__`); raises `AnalysisStopped` on Cancel, closed tab, or time limits.
+- Limits (defaults apply on HF Spaces only; `0` disables): `MOSAIC_MAX_RUN_MINUTES` (90), `MOSAIC_MAX_SAMPLE_MINUTES` (45), `MOSAIC_MAX_SLIDES_PER_RUN` (10). Other knobs: `MOSAIC_SESSION_TTL_HOURS` (12, `maintenance.py`), `MOSAIC_MAX_UPLOAD_SIZE` (`5gb`). See README "Sharing the GPU".
+
+#### Other Supporting Modules
+- `maintenance.py` - deletes stale per-session result folders and temporary slide folders (never per-user storage)
+- `slide_validation.py` - opens uploads with Mussel's WSI backend and decodes a region; rejects unreadable files
+- `build_info.py` - provenance (Mosaic version/commit, image tag/digest, Mussel/Paladin/torch versions, model revisions, tile cap and seed, Paladin weights) for every result; CLI runs write `run_metadata.json`
+- `model_versions.py` - pinned revisions of `PDM-Group/paladin-aeon-models` and `bioptimus/H-optimus-0`
+- `model_download.py` - downloads models/metadata at the pinned revisions and builds cancer-subtype maps
+- `settings.py` - settings constants/loading/normalization with no Gradio import; `PALADIN_WEIGHTS = ("ats", "subtype")`, default `ats`
+- `tcga.py` - fetches TCGA slides from GDC by UUID/barcode, caches slides and results
+- `user_storage.py` / `user_results.py` - per-user ephemeral slide storage (quota) and saved results on HF Spaces
+- `telemetry/` - usage, cost and failure events (web UI only)
+- `cli/args.py`, `cli/runners.py` - CLI parser and single-slide/batch runners
 
 #### `src/mosaic/hardware.py` - Hardware Detection
 **Purpose**: Centralized GPU detection and configuration
@@ -263,10 +325,15 @@ make pre-commit-uninstall  # Remove hooks
 **Exports:**
 - `IS_ZEROGPU` - True if running on HuggingFace ZeroGPU (H100)
 - `IS_T4_GPU` - True if running on NVIDIA T4
+- `IS_HF_SPACES` - True if `SPACE_ID` is set
 - `GPU_TYPE` - Human-readable GPU name
 - `DEFAULT_BATCH_SIZE` - Hardware-appropriate batch size
-- `DEFAULT_NUM_WORKERS` - Hardware-appropriate worker count
+- `DEFAULT_NUM_WORKERS` - Hardware-appropriate worker count for tile extraction
+- `DEFAULT_CONCURRENCY_LIMIT` - GPU slots (1 on T4, 8 otherwise)
 - `spaces` - Decorator for ZeroGPU allocation (no-op if not available)
+
+Tile feature extraction (CTransPath/Optimus) uses hardware-specific workers; the
+Aeon/Paladin DataLoaders use `num_workers=0` because features are already in memory.
 
 **Pattern:**
 ```python
@@ -280,29 +347,29 @@ if IS_T4_GPU:
 #### `src/mosaic/model_manager.py` - Model Lifecycle
 **Purpose**: Pre-load and cache models for batch processing
 
-**Key Class: `ModelCache`**
+**Key API:**
 ```python
 class ModelCache:
-    def load_all_models(self) -> None:
-        """Load core models once (CTransPath, Optimus, Aeon, Marker Classifier)"""
+    def cleanup_paladin(self) -> None: ...   # drop cached Paladin models
+    def cleanup(self) -> None: ...           # release all models / GPU memory
 
-    def load_paladin_model_for_inference(self, cancer_subtype: str):
-        """Lazy-load Paladin models (with T4-aware cleanup)"""
+def load_all_models(use_gpu=True, aggressive_memory_mgmt=None) -> ModelCache:
+    """Load core models once (CTransPath, Optimus, Marker Classifier, Aeon)"""
 
-    def cleanup(self) -> None:
-        """Release all GPU memory"""
+def load_paladin_model_for_inference(cache: ModelCache, model_path: Path):
+    """Load one Paladin model on demand (T4: fresh each time; others: cached)"""
 ```
 
-**Memory Management:**
+**Memory Management** (`aggressive_memory_mgmt=None` auto-detects from `IS_T4_GPU`):
 - **T4 GPU**: Aggressive cleanup (Paladin models loaded/deleted per inference)
-- **A100 GPU**: Caching strategy (Paladin models cached for reuse)
+- **Other GPUs**: Caching strategy (Paladin models cached for reuse)
 
 #### `src/mosaic/analysis.py` - Core Pipeline
 **Purpose**: Orchestrate slide analysis workflow
 
 **Main Functions:**
-- `analyze_slide()` - Single slide (original, backward compatible)
-- `analyze_slide_with_models()` - Batch-aware (uses pre-loaded models)
+- `analyze_slide(..., model_cache=None)` - One slide; uses pre-loaded models when `model_cache` is given (the former `analyze_slide_with_models()` was merged into it)
+- `extract_slide_features()` / `run_inference_from_features()` - Feature extraction and inference as separate steps (used for multi-slide samples)
 
 **Data Flow:**
 ```
@@ -310,43 +377,40 @@ WSI → Tissue Segmentation (Mussel) → CTransPath Features →
 Marker Classification → Optimus Features → Aeon (Subtypes) → Paladin (Biomarkers)
 ```
 
-#### `src/mosaic/ui/app.py` - Web Interface
+#### `src/mosaic/ui/app.py` + `ui/pipeline.py` - Web Interface
 **Purpose**: Gradio web UI
 
 **Key Functions:**
-- `launch_gradio()` - Main entry point
-- `analyze_slides()` - Event handler (auto-detects batch vs single)
-- `set_cancer_subtype_maps()` - Global cancer subtype mapping management
+- `launch_gradio()` (`ui/app.py`) - Builds the UI, mounts `/healthz`, starts the watchdog
+- `analyze_slides()` (`ui/pipeline.py`, re-exported by `ui/app.py`) - Analyze event generator: GPU queue, cancel/time limits, batch vs single
+- `set_cancer_subtype_maps()` (`ui/pipeline.py`) - Global cancer subtype mapping management
 
-**Automatic Batch Detection:**
-```python
-if len(slides) > 1:
-    # Use batch mode (model caching)
-else:
-    # Use single slide mode (original pipeline)
-```
+**Automatic Batch Detection** (in `analyze_slides()`): with more than one slide,
+models are loaded once via `load_all_models()`; on T4 a global model cache is reused across runs.
 
 #### `src/mosaic/ui/utils.py` - UI Utilities
 **Key Functions:**
-- `validate_settings()` - CSV settings validation
-- `load_settings()` - Parse CSV configuration
+- `validate_settings()` - Settings validation with Gradio warnings (wraps `settings.normalize_settings()`)
+- `load_settings()` - Parse CSV configuration (defined in `settings.py`, re-exported)
 - `get_oncotree_code_name()` - OncoTree API integration (with caching)
 - `create_user_directory()` - Session directory management
 
 #### `src/mosaic/inference/` - Model Inference
 
 **`aeon.py` - Cancer Subtype Prediction:**
-- `run()` - Original function (loads model each time)
-- `run_with_model()` - Batch-aware (uses pre-loaded model)
+- `run()` - Loads the model each time
+- `run_with_model()` - Uses a pre-loaded model
 
 **`paladin.py` - Biomarker Prediction:**
-- `run()` - Original function
-- `run_with_models()` - Batch-aware function
+- `run()` - Loads models each time
+- `run_with_models()` - Uses the `ModelCache`
+- Weights: `ats` (pan-cancer Paladin-ATS, default) or `subtype`; results have a `Weights` column
 
 **`data.py` - Data Structures:**
 - `SiteType` enum (Primary/Metastatic)
-- `TileFeatureTensorDataset` (PyTorch DataLoader)
+- `TileFeatureTensorDataset` (PyTorch Dataset)
 - `CANCER_TYPE_TO_INT_MAP` (100+ cancer types)
+- `DEFAULT_N_MAX_TILES = 20000`, `TILE_SUBSAMPLE_SEED = 0` - slides with more tiles are subsampled with a fixed seed
 
 ---
 
@@ -365,12 +429,14 @@ addopts = "-v --cov=src/mosaic --cov-report=term-missing"
 
 ### Test Categories
 
-| Category | Files | Purpose |
-|----------|-------|---------|
-| **Unit Tests** | `test_model_manager.py`, `test_data.py` | Component isolation |
-| **Integration Tests** | `test_cli.py`, `test_ui_*.py` | Multi-component workflows |
-| **Regression Tests** | `test_regression_single_slide.py` | Backward compatibility |
-| **Benchmarks** | `benchmark_batch_performance.py` | Performance validation |
+| Category | Location | Purpose |
+|----------|----------|---------|
+| **Unit Tests** | `tests/test_*.py`, `tests/inference/`, `tests/telemetry/` | Component isolation (gradio, mussel, HF hub mocked in `tests/conftest.py`) |
+| **Integration Tests** | `integration/` | Real Gradio server, models mocked; `make test-integration` (runs in CI) |
+| **End-to-End Tests** | `tests/e2e/` | Real models on a GPU; need `--e2e` (`make test-e2e`, `make test-e2e-slurm`) |
+| **Golden-Value Tests** | `tests/e2e/test_golden.py` | Pin Aeon/Paladin outputs (tolerance 2e-3) on public TCGA slides plus one internal slide (skipped if absent); `--e2e`, re-record with `--update-golden` |
+| **Regression Tests** | `tests/test_regression_single_slide.py` | Backward compatibility |
+| **Benchmarks** | `tests/benchmark_batch_performance.py` | Performance validation |
 
 ### Key Testing Patterns
 
@@ -394,7 +460,7 @@ def mock_mussel_segment(monkeypatch):
 
 #### Testing Without GPU
 
-All tests are designed to run **without GPU access**:
+Unit and integration tests are designed to run **without GPU access** (only `tests/e2e/`, gated by `--e2e`, needs a GPU):
 ```python
 # Good: Mock model loading
 def test_analysis(mock_aeon_model, mock_paladin_model):
@@ -409,11 +475,17 @@ def test_analysis():
 ### Running Tests
 
 ```bash
-# All tests with coverage
+# Unit tests (with coverage) then integration tests
 make test
 
-# Fast (no coverage)
+# Fast (unit tests, no coverage)
 make test-fast
+
+# Integration tests (real Gradio server, mocked models)
+make test-integration
+
+# Golden-value tests (GPU node)
+pytest tests/e2e/test_golden.py --e2e -v
 
 # Specific test
 make test-specific TEST=tests/test_cli.py::test_single_slide_mode
@@ -460,21 +532,19 @@ def test_error_handling():
 ### GitHub Actions Workflows
 
 #### 1. **Tests** (`.github/workflows/tests.yml`)
-**Triggers**: Push to main/dev, PRs, manual dispatch
+**Triggers**: Push to main/dev, PRs to main/dev, manual dispatch
 
 **Matrix**: Python 3.10, 3.11
 
 **Steps:**
 1. Checkout with full history
-2. Set up SSH key for private repos
-3. Install Python & uv
-4. Install dependencies (`uv sync`)
-5. Run `make test-coverage`
-6. Upload coverage to Codecov
-7. Upload HTML coverage reports (artifacts)
+2. Install Python & uv
+3. Install dependencies: `uv lock --check` (lock must match pyproject) then `uv sync --locked`
+4. Run `make test-coverage` (unit tests)
+5. Run `make test-integration` (real Gradio server, mocked models)
+6. Upload coverage to Codecov and HTML coverage report as an artifact (Python 3.10 only)
 
-**Required Secrets:**
-- `SSH_PRIVATE_KEY` - Access to private paladin repo
+**Secrets referenced:**
 - `HF_TOKEN` - HuggingFace API access
 - `CODECOV_TOKEN` - Coverage reporting (optional)
 
@@ -484,29 +554,29 @@ def test_error_handling():
 - `lint` - Pylint checks (informational, non-blocking)
 
 #### 3. **Docker Build & Push** (`.github/workflows/docker.yml`)
-**Triggers**: Push to main/dev, tags, PRs
+**Triggers**: Push to main/dev, `v*` tags, PRs to main, manual dispatch
 
-**Registries:**
-- **GitHub Container Registry** (ghcr.io) - All branches
-- **Docker Hub** (docker.io/mskmind/mosaic) - Main branch only
+**Smoke tests** (on a locally built image, before pushing):
+- `mosaic --help`; imports of `paladin`, `mussel`, `torch` and the inference modules
+- the `mosaic-docker` wrapper against the image
+- the image's default command (supervised UI) must answer `/healthz` with `"status":"ok"` and stop within 45 s of `docker stop`
 
-**Tags:**
-- `main` - Latest stable
-- `dev` - Development branch
-- `pr-123` - Pull request builds
+**Registries** (pushes skipped for PRs):
+- **GitHub Container Registry** (ghcr.io) - All pushed branches and tags
+- **Docker Hub** (docker.io/mskmind/mosaic) - Main branch only (`latest`, semver, sha tags)
+
+**GHCR Tags:**
+- branch name (`main`, `dev`)
+- `pr-123` - Pull request builds (built, not pushed)
 - `sha-abc1234` - Git commit SHA
-- `v1.2.3` - Semantic version tags
+- `1.2.3` / `1.2` - From `v1.2.3` tags
 
-**Required Secrets:**
-- `SSH_PRIVATE_KEY` or `GH_TOKEN` - Private repo access
-- `DOCKER_HUB_USERNAME` - Docker Hub login (optional)
-- `DOCKER_HUB_TOKEN` - Docker Hub token (optional)
+**Secrets referenced:**
+- `GITHUB_TOKEN` - GHCR login (provided by Actions)
+- `DOCKER_HUB_USERNAME`, `DOCKER_HUB_TOKEN` - Docker Hub login (main only)
 
-**Build Process:**
-```yaml
-# Uses BuildKit with SSH secret mounting
-docker build --ssh default --secret id=GH_TOKEN -t mosaic .
-```
+**Build Process:** no SSH key or token is needed (all dependencies are public).
+Build args `GIT_SHA`, `IMAGE_TAG`, `IMAGE_DIGEST` are recorded in the image for provenance.
 
 ### Pre-commit Hooks
 
@@ -642,14 +712,14 @@ make docker-run
 
 **Run container (single slide):**
 ```bash
-make docker-run-single SLIDE=example.svs
+make docker-run-single SLIDE=path/to/example.svs   # mounts the slide's directory
 ```
 
 **Interactive debugging:**
 ```bash
-make docker-shell
+make docker-shell   # mounts ./data at /mnt/data (read-only) and ./output at /mnt/output
 # Inside container:
-python -m mosaic.gradio_app --slide-path /app/data/slide.svs --output-dir /app/output
+mosaic --slide-path /mnt/data/slide.svs --output-dir /mnt/output
 ```
 
 ### Task 6: Download Models
@@ -664,9 +734,13 @@ make download-models
 mosaic --download-models-only
 ```
 
-**Models are cached to:**
+**Models are cached to** (downloaded at the revisions pinned in `model_versions.py`):
 - `$HF_HOME/hub/` (if HF_HOME set)
 - `~/.cache/huggingface/hub/` (default)
+
+To update model weights: upload them, set the new commit SHA in
+`src/mosaic/model_versions.py`, re-run `tests/e2e/test_golden.py --e2e`, and
+re-baseline with `--update-golden` only if the change is intended.
 
 ---
 
@@ -703,19 +777,18 @@ def analyze_slide(slide_path, settings):
     return results
 ```
 
-**Batch-optimized:**
+**Batch-optimized** (as in `cli/runners.py:run_batch`):
 ```python
-def analyze_slides_batch(slides, settings):
-    # Load models ONCE
-    cache = ModelCache()
-    cache.load_all_models()
+from mosaic.model_manager import load_all_models
 
-    try:
-        for slide in slides:
-            # Reuse pre-loaded models
-            result = analyze_slide_with_models(slide, cache, settings)
-    finally:
-        cache.cleanup()  # Always cleanup
+# Load models ONCE
+model_cache = load_all_models(use_gpu=True, aggressive_memory_mgmt=None)
+try:
+    for slide in slides:
+        # Reuse pre-loaded models
+        analyze_slide(slide_path, ..., model_cache=model_cache)
+finally:
+    model_cache.cleanup()  # Always cleanup
 ```
 
 ### Pattern 3: Gradio Component Visibility
@@ -761,36 +834,19 @@ def risky_operation(input_data):
 
 ### Pattern 5: Backward Compatibility
 
-**When adding batch optimization:**
+**When adding an optimization, keep existing call signatures working:**
 
 ```python
-# Original function - UNCHANGED
-def analyze_slide(slide_path, settings):
-    """Single slide analysis (original, backward compatible)."""
-    # ... original implementation ...
-
-# New function - PARALLEL
-def analyze_slide_with_models(slide_path, model_cache, settings):
-    """Single slide analysis using pre-loaded models (batch-aware)."""
-    # ... new implementation using model_cache ...
-
-# Batch coordinator
-def analyze_slides_batch(slides, settings):
-    """Batch analysis with model caching."""
-    cache = ModelCache()
-    cache.load_all_models()
-
-    try:
-        results = []
-        for slide in slides:
-            result = analyze_slide_with_models(slide, cache, settings)
-            results.append(result)
-        return results
-    finally:
-        cache.cleanup()
+# analyze_slide() gained an optional model_cache instead of a parallel function
+# (the earlier analyze_slide_with_models() was merged into it).
+def analyze_slide(slide_path, seg_config, site_type, sex, tissue_site,
+                  cancer_subtype, cancer_subtype_name_map, ...,
+                  model_cache=None, ...):
+    """model_cache=None: load models for this slide (original behaviour).
+    model_cache given: reuse pre-loaded models (batch)."""
 ```
 
-**Key: Original function unchanged, new function added in parallel.**
+**Key: new behaviour is opt-in through optional arguments; existing callers are unaffected.**
 
 ### Pattern 6: Configuration via Environment Variables
 
@@ -810,6 +866,13 @@ DATA_DIR = os.environ.get("MOSAIC_DATA_DIR", "./data")
 # Gradio server configuration
 SERVER_PORT = int(os.environ.get("GRADIO_SERVER_PORT", "7860"))
 ```
+
+Other `MOSAIC_*` variables read by the code: `MOSAIC_SUPERVISE` (Dockerfile sets `1`),
+`MOSAIC_MAX_RUN_MINUTES`, `MOSAIC_MAX_SAMPLE_MINUTES`, `MOSAIC_MAX_SLIDES_PER_RUN`,
+`MOSAIC_MAX_GPU_WAITING`, `MOSAIC_WEDGED_MINUTES`, `MOSAIC_SESSION_TTL_HOURS`,
+`MOSAIC_MAX_UPLOAD_SIZE`, `MOSAIC_USER_STORAGE_QUOTA_GB`, `MOSAIC_TCGA_CACHE_DIR`,
+`MOSAIC_TCGA_CACHE_HF_REPO`, `MOSAIC_GDC_DOWNLOAD_TIMEOUT`, `MOSAIC_TELEMETRY_*`,
+and the build-provenance variables `MOSAIC_BUILD_SHA`, `MOSAIC_IMAGE_TAG`, `MOSAIC_IMAGE_DIGEST`.
 
 ### Pattern 7: ZeroGPU Decorator
 
@@ -834,7 +897,7 @@ def gpu_intensive_operation(data):
 - **Python**: 3.10 or 3.11 (3.12 not yet supported)
 - **uv**: Package manager (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
 - **GPU**: NVIDIA CUDA-capable GPU (optional but recommended)
-- **SSH Key**: Access to private paladin repository
+- **HuggingFace token** with access to the PDM-Group model repository (no GitHub credentials are needed; all git dependencies are public)
 
 ### Setup Steps
 
@@ -844,19 +907,7 @@ git clone https://github.com/pathology-data-mining/mosaic.git
 cd mosaic
 ```
 
-#### 2. Configure SSH Key
-
-**For private repository access:**
-```bash
-# Generate SSH key (if needed)
-ssh-keygen -t ed25519 -C "your_email@example.com"
-
-# Add to GitHub account
-cat ~/.ssh/id_ed25519.pub
-# Copy and add to GitHub: Settings → SSH and GPG keys
-```
-
-#### 3. Install Dependencies
+#### 2. Install Dependencies
 ```bash
 # Development installation (recommended)
 make install-dev
@@ -868,7 +919,7 @@ make install
 source .venv/bin/activate
 ```
 
-#### 4. Set Environment Variables
+#### 3. Set Environment Variables
 ```bash
 # Required for model access
 export HF_TOKEN="your_huggingface_token_here"
@@ -885,7 +936,7 @@ export GRADIO_SERVER_PORT="7860"
 
 **Add to `~/.bashrc` or `~/.zshrc` for persistence.**
 
-#### 5. Verify Installation
+#### 4. Verify Installation
 ```bash
 # Check version
 python -c "import mosaic; print('Mosaic installed successfully')"
@@ -901,7 +952,7 @@ make download-models
 
 **Build Docker image:**
 ```bash
-# With SSH key
+# No credentials needed (all dependencies are public)
 make docker-build
 
 # Or manually
@@ -910,25 +961,44 @@ make docker-build
 
 **Run Docker container:**
 ```bash
-# Web UI
+# Web UI (image CMD is `mosaic`; MOSAIC_SUPERVISE=1 runs it under the supervisor)
 make docker-run
 
-# Single slide
-docker run -v $(PWD)/data:/app/data mskmind/mosaic \
-  --slide-path /app/data/slide.svs --output-dir /app/output
+# Single slide (the command must start with `mosaic`; the image has no ENTRYPOINT)
+docker run --gpus=all -e HF_TOKEN -v $(PWD)/data:/mnt/data -v $(PWD)/output:/mnt/output \
+  mskmind/mosaic mosaic --slide-path /mnt/data/slide.svs --output-dir /mnt/output
+
+# Or use the wrapper, which handles mounts, GPU and the HF cache
+./mosaic-docker --slide-path /path/to/slide.svs --output-dir /path/to/output
 ```
 
 ### HuggingFace Spaces Deployment
 
+The production Space (`raylim/mosaic`) is a **Docker SDK** Space built from the
+`Dockerfile` (README front matter `sdk: docker`, CMD `["mosaic"]`). A
+staging Space (`raylim/mosaic-staging`) is used to verify a deploy first.
+`app.py` + `requirements.txt` are only for a Gradio-SDK/ZeroGPU Space and are not
+used by the Docker Space.
+
 **Requirements:**
 1. Added to PDM Group on HuggingFace
-2. HuggingFace access token with read permissions
+2. `HF_TOKEN` secret (read access to the model repository) in the Space settings
 
 **Deployment:**
-1. Create new Space (Gradio SDK, ZeroGPU hardware)
-2. Push code to Space repository
-3. Add `HF_TOKEN` secret in Space settings
-4. App will auto-start and download models
+```bash
+scripts/deploy_hf_space.sh hf-staging   # verify on staging first
+scripts/deploy_hf_space.sh hf           # production
+```
+The GitHub history contains a large blob the Space repo rejects, so the script
+pushes a commit with the same tree on top of the Space's own history; its
+`Source-Commit:` trailer records the GitHub commit. After the rebuild,
+`GET /healthz` reports health, GPU queue, memory and `mosaic_commit`, which should
+match the deployed commit.
+
+**Monitoring:** `scripts/hf_space_e2e.py` (`make e2e-hf-space`) drives the live
+Space with Playwright through a full analysis of a public TCGA slide; `scripts/hf_space_e2e_agent.sh`
+with `scripts/hf_space_e2e_agent_prompt.md` runs it on a schedule through Claude
+Code and files/updates a Jira issue on failure.
 
 ---
 
@@ -1049,9 +1119,11 @@ Ensures backward compatibility with original analyze_slide() function.
 |------|---------|--------------|
 | `pyproject.toml` | Project configuration | Dependencies, scripts, pytest config, pylint settings |
 | `uv.lock` | Dependency lock file | Exact versions of all packages |
-| `Makefile` | Development commands | 40+ targets for testing, building, running |
-| `Dockerfile` | Container definition | Multi-stage build, SSH secret mounting |
+| `Makefile` | Development commands | Targets for testing, building, running (`make help`) |
+| `Dockerfile` | Container definition | Digest-pinned `python:3.10-slim`, uv 0.9.7, `uv sync --frozen --no-dev`, `MOSAIC_SUPERVISE=1`, CMD `["mosaic"]` |
 | `.github/workflows/*.yml` | CI/CD pipelines | Tests, code quality, Docker builds |
+| `src/mosaic/model_versions.py` | Model weight pins | HF repo revisions used by every download |
+| `requirements.txt` | Gradio-SDK Space deps (`app.py` only) | Same Paladin/Mussel pins as `pyproject.toml` |
 
 ### Documentation Files
 
@@ -1060,14 +1132,17 @@ Ensures backward compatibility with original analyze_slide() function.
 | `README.md` | User documentation | End users |
 | `ARCHITECTURE.md` | Code organization | Developers |
 | `CONTRIBUTING.md` | Contribution guide | Contributors |
-| `BATCH_PROCESSING_IMPLEMENTATION.md` | Batch optimization details | Developers |
+| `README-docker.md` | Running the Docker image | End users |
+| `MAKEFILE_USAGE.md`, `MAKEFILE_QUICK_REF.md` | Makefile targets | Developers |
+| `BATCH_PROCESSING_IMPLEMENTATION.md` | Batch optimization (historical write-up) | Developers |
 | `CLAUDE.md` (this file) | AI assistant guide | AI assistants |
 
 ### Data Files
 
 | File | Purpose |
 |------|---------|
-| `data/paladin_model_map.csv` | Cancer subtype → Paladin model mapping |
+| `data/paladin_model_map.csv` | Cancer subtype → biomarker panel + subtype-specific Paladin models |
+| `data/paladin_ats_model_map.csv` | (subtype, target) → Paladin-ATS models (from `scripts/build_paladin_ats_map.py`) |
 | `data/sex_original_to_idx.csv` | Sex encoding (Male=0, Female=1) |
 | `data/tissue_site_original_to_idx.csv` | Tissue site location encoding |
 | `data/metadata/target_dict.tsv` | Model output class mappings |
@@ -1077,11 +1152,12 @@ Ensures backward compatibility with original analyze_slide() function.
 
 | File | CLI Command | Purpose |
 |------|-------------|---------|
-| `mosaic` script | `mosaic` | Main CLI entry point |
-| `src/mosaic/gradio_app.py:main` | `mosaic` | CLI implementation |
+| `src/mosaic/launcher.py:main` | `mosaic` | Console script; supervises the UI when `MOSAIC_SUPERVISE=1` |
+| `src/mosaic/gradio_app.py:main` | `python -m mosaic.gradio_app` | CLI/UI implementation (no supervisor) |
 | `src/mosaic/inference/aeon.py:main` | `aeon_inference` | Standalone Aeon inference |
 | `src/mosaic/inference/paladin.py:main` | `paladin_inference` | Standalone Paladin inference |
-| `app.py` | (HF Spaces) | HuggingFace Spaces entry point |
+| `app.py` | (Gradio-SDK Space) | ZeroGPU/Gradio-SDK entry point; not used by the Docker Space |
+| `mosaic-docker` | `./mosaic-docker` | Runs the CLI in the Docker image |
 
 ---
 
@@ -1119,26 +1195,29 @@ make quality          # All checks
 
 | What | Where |
 |------|-------|
-| CLI entry point | `src/mosaic/gradio_app.py` |
+| `mosaic` command | `src/mosaic/launcher.py` |
+| CLI routing / runners | `src/mosaic/gradio_app.py`, `src/mosaic/cli/` |
 | Core analysis | `src/mosaic/analysis.py` |
-| Web UI | `src/mosaic/ui/app.py` |
+| Web UI | `src/mosaic/ui/app.py`, `src/mosaic/ui/pipeline.py` |
+| Health / GPU queue / cancel | `src/mosaic/health.py`, `gpu_queue.py`, `run_control.py` |
+| Provenance / model pins | `src/mosaic/build_info.py`, `model_versions.py` |
 | GPU detection | `src/mosaic/hardware.py` |
 | Model caching | `src/mosaic/model_manager.py` |
 | Cancer subtype inference | `src/mosaic/inference/aeon.py` |
 | Biomarker inference | `src/mosaic/inference/paladin.py` |
 | Test mocks | `tests/conftest.py` |
-| Main tests | `tests/test_*.py` |
+| Main tests | `tests/test_*.py`, `integration/`, `tests/e2e/` |
 
 ### Common Error Solutions
 
 | Error | Solution |
 |-------|----------|
-| `ModuleNotFoundError: No module named 'paladin'` | Ensure SSH key configured, run `uv sync` |
+| `ModuleNotFoundError: No module named 'paladin'` | Run `uv sync` (Paladin is a public git dependency) |
 | `HuggingFace authentication failed` | Set `HF_TOKEN` environment variable |
-| `CUDA out of memory` | Reduce `--num-workers`, use T4-aware settings |
+| `CUDA out of memory` | Run fewer analyses at once; T4 settings (one GPU slot, no Paladin caching) are applied automatically |
 | `Port 7860 already in use` | Set `GRADIO_SERVER_PORT=7861` |
 | `Tests fail with import errors` | Run `make install-dev` to install test dependencies |
-| `Docker build fails on paladin` | Ensure `GH_TOKEN` secret or SSH key is configured |
+| `Docker build fails at uv sync --frozen` | `uv.lock` is out of date: run `uv lock` and commit it (CI checks `uv lock --check`) |
 
 ---
 
@@ -1147,6 +1226,7 @@ make quality          # All checks
 | Date | Changes |
 |------|---------|
 | 2026-01-21 | Initial CLAUDE.md creation |
+| 2026-12-03 | Synced with code: Gradio 5.x pin; public pinned Paladin/Mussel (no SSH/GH_TOKEN); `mosaic.launcher` + supervisor; new modules (health, gpu_queue, run_control, maintenance, slide_validation, build_info, model_versions, settings, tcga, user storage/results, cli/, ui/pipeline); reproducibility (pinned models, seeded subsampling, provenance, golden tests); CI (`uv lock --check`, integration tests, Docker smoke tests, no SSH secret); Docker SDK Space deploy via `scripts/deploy_hf_space.sh` |
 
 ---
 
