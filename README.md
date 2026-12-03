@@ -235,7 +235,8 @@ When processing a single slide, the following files are generated in the output 
 
 - `{slide_name}_mask.png`: Visualization of the tissue segmentation
 - `{slide_name}_aeon_results.csv`: Cancer subtype predictions with confidence scores (if cancer subtype was set to "Unknown")
-- `{slide_name}_paladin_results.csv`: Biomarker predictions for the slide
+- `{slide_name}_paladin_results.csv`: Biomarker predictions for the slide. The `Weights` column shows which Paladin models produced each prediction. A blank `Prob. Present` means that biomarker's model failed to run (a warning is logged).
+- `run_metadata.json`: Provenance for every output in the directory: Mosaic version and commit, Mussel and Paladin versions and commits, pinned model revisions, tile-subsampling settings, and the run's inputs
 
 ### Batch Processing
 
@@ -428,11 +429,15 @@ The **My Results** tab (visible only when logged in) displays all analysis resul
 
 **Per-user quota**: 5 GB (default)
 
-This limit is enforced to prevent disk exhaustion on shared HuggingFace Spaces instances. When you approach or exceed your quota:
+This limit (`MOSAIC_USER_STORAGE_QUOTA_GB`) prevents disk exhaustion on shared HuggingFace Spaces instances. When you reach your quota:
 
-1. **Automatic cleanup**: Oldest files are deleted automatically (FIFO - First In, First Out)
-2. **Manual cleanup**: You can delete files manually via the My Files tab
-3. **Upload blocking**: New uploads are blocked at 100% quota until space is freed
+1. **Upload blocking**: New slides are not saved to your storage until space is freed
+2. **Manual cleanup**: Delete files via the My Files tab
+
+**Server-side limits** (all users, including anonymous ones):
+- Uploads larger than `MOSAIC_MAX_UPLOAD_SIZE` (default `5gb`) are rejected before they reach disk.
+- Uploaded files must be readable whole-slide images; renamed or truncated files are rejected with an error.
+- Per-session result files and temporary folders are deleted after `MOSAIC_SESSION_TTL_HOURS` hours (default 12; 1 hour when the disk is 90% full). Your stored slides and saved results are not affected.
 
 **Typical storage usage:**
 - Small WSI (biopsy): 100-300 MB
@@ -592,6 +597,25 @@ Here are the main Makefile targets:
 - `make test-verbose` - Run tests with verbose output and show print statements
 - `make test-specific` - Run specific test (usage: `make test-specific TEST=tests/test_cli.py::TestClass::test_method`)
 - `make test-watch` - Run tests in watch mode (requires pytest-watch)
+
+- `make test-integration` - Run the Gradio UI/CLI integration tests (real server, mocked models; runs in CI)
+
+#### Golden-value regression tests
+
+`tests/e2e/test_golden.py` pins actual Aeon and Paladin numbers (tolerance 2e-3) on public TCGA slides, so any change to dependencies, model weights or the pipeline that shifts results fails. It needs a GPU node:
+
+```bash
+pytest tests/e2e/test_golden.py --e2e -v
+# after an intended change, re-record and review the diff in tests/e2e/golden/
+pytest tests/e2e/test_golden.py --e2e --update-golden
+```
+
+### Reproducibility
+
+- **Model weights** are pinned to fixed revisions in `src/mosaic/model_versions.py`; a push to a model repository does not change results until that file is updated.
+- **Dependencies:** the Docker image installs exactly `uv.lock` (`uv sync --frozen`) on a digest-pinned base image.
+- **Tile subsampling:** slides with more than 20,000 tiles are subsampled with a fixed seed, so the same slide always gives the same result.
+- **Provenance:** every result records the code and model versions that produced it (`run_metadata.json` for the CLI, stored with saved web results, and a "Run info" line in the web UI).
 
 ### Code Quality
 - `make lint` - Run linting checks with pylint
