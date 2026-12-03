@@ -60,11 +60,18 @@ jobs:
         HF_TOKEN=unused DOCKER_IMAGE_REPO=mosaic-smoke DOCKER_IMAGE_TAG=ci MOSAIC_DOCKER_SKIP_PULL=1 ./mosaic-docker --help
 
     - name: Smoke test the web UI as the Space runs it (supervised, /healthz)
+      env:
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
       run: |
+        # Outside a Space, Gradio's OAuth (Sign in button) needs an HF login
+        # to start, so this needs the HF_TOKEN secret (absent on fork PRs).
+        if [ -z "$HF_TOKEN" ]; then
+          echo "::notice::HF_TOKEN not available; skipping the supervised UI smoke test"
+          exit 0
+        fi
         # No arguments = the Space's CMD: the launcher starts the supervisor,
-        # which runs the UI. Model downloads fail without a token; the UI
-        # must still come up and report healthy.
-        docker run -d --name mosaic-ui -p 7860:7860 mosaic-smoke:ci
+        # which runs the UI.
+        docker run -d --name mosaic-ui -p 7860:7860 -e HF_TOKEN mosaic-smoke:ci
         for i in $(seq 1 60); do
           if body=$(curl -sf --max-time 5 http://127.0.0.1:7860/healthz); then
             echo "healthz: $body"; break
