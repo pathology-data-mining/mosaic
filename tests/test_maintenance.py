@@ -3,7 +3,7 @@
 import os
 import time
 
-from mosaic.maintenance import reap_ephemeral
+from mosaic.maintenance import reap_ephemeral, touch_dirs
 
 
 def _make(path, age_sec, now):
@@ -48,3 +48,19 @@ def test_recent_file_keeps_old_dir(tmp_path):
     fresh.write_text("y")  # just written -> session still active
     assert reap_ephemeral(tmp_path, ttl_sec=12 * 3600, now=now) == 0
     assert sess.exists()
+
+
+def test_touched_dirs_survive(tmp_path):
+    """An analysis in progress touches its folders so they are not reaped."""
+    now = time.time()
+    sess = _make(tmp_path / "mosaic_user_data" / "sess", 48 * 3600, now)
+    link_dir = tmp_path / "mosaic_slide_x"
+    link_dir.mkdir()
+    (link_dir / "slide.svs").symlink_to(tmp_path / "elsewhere.svs")
+    os.utime(link_dir, (now - 48 * 3600, now - 48 * 3600))
+    os.utime(link_dir / "slide.svs", (now - 48 * 3600,) * 2, follow_symlinks=False)
+
+    touch_dirs([sess, link_dir, tmp_path / "missing"])  # missing is ignored
+
+    assert reap_ephemeral(tmp_path, ttl_sec=12 * 3600, now=time.time()) == 0
+    assert sess.exists() and link_dir.exists()

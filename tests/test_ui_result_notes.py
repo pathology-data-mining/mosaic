@@ -1,5 +1,6 @@
 """Result-panel notes and Paladin table display (UX follow-ups)."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
@@ -191,3 +192,39 @@ def test_slide_check_uses_full_path_for_path_inputs(
                 temp_output_dir,
             )
     assert seen == [str(slide)]
+
+
+def test_results_written_even_if_session_dir_was_reaped(
+    maps, sample_files_single, temp_output_dir
+):
+    """A tab idle past the session TTL has its folder reaped; Analyze still works."""
+    import shutil
+
+    paladin = _paladin([["LUAD", "EGFR", 0.3, "Pan-cancer (ATS)"]])
+    aeon = pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.9]})
+    session_dir = Path(temp_output_dir) / "reaped_session"
+    session_dir.mkdir()
+    shutil.rmtree(session_dir)
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        session_dir,
+    )
+    csv_path = final[PALADIN_DL].value
+    assert Path(csv_path["path"] if isinstance(csv_path, dict) else csv_path).exists()
+
+
+def test_msi_failure_note_explains_missing_mss_biomarkers(
+    maps, sample_files_single, temp_output_dir
+):
+    paladin = _paladin([["COAD", "MSI_TYPE", float("nan"), "Pan-cancer (ATS)"]])
+    aeon = pd.DataFrame({"Cancer Subtype": ["COAD"], "Confidence": [0.9]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        temp_output_dir,
+    )
+    note = final[PALADIN_NOTE]["value"]
+    assert "MSI status unknown" in note and "not run" in note

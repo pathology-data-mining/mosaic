@@ -42,6 +42,20 @@ def _age_sec(path: Path, now: float) -> float:
     return now - latest
 
 
+def touch_dirs(paths) -> None:
+    """Mark folders as in use so reap_ephemeral does not delete them.
+
+    A long analysis writes nothing to its session folder until the end, and a
+    re-analysed stored slide is read through a ``mosaic_slide_*`` symlink
+    folder; refreshing their mtimes keeps them younger than the TTL.
+    """
+    for path in paths:
+        try:
+            os.utime(path)
+        except OSError:
+            pass
+
+
 def reap_ephemeral(
     tmp_root: Path | None = None,
     ttl_sec: float | None = None,

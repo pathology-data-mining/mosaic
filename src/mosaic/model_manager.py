@@ -312,7 +312,9 @@ def load_paladin_model_for_inference(
             repo_id=MODEL_REPO,
             revision=MODEL_REPO_REVISION,
             filename=str(relative_path),
-            cache_dir=data_dir.parent.parent,  # Use HF cache directory
+            # data_dir is <hub>/models--org--repo/snapshots/<rev>; the HF cache
+            # root is three levels up (two levels nested a second cache inside).
+            cache_dir=data_dir.parent.parent.parent,
         )
         model_path = Path(downloaded_path)
         logger.info(f"  ✓ Downloaded to: {model_path}")

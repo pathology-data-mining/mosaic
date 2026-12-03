@@ -1,0 +1,14 @@
+{
+  "aeon_top5": [
+    [
+      "COAD",
+      1.0
+    ]
+  ],
+  "paladin": {
+    "COAD|MSI_TYPE": 0.71284
+  },
+  "paladin_weights": [
+    "Pan-cancer (ATS)"
+  ]
+}

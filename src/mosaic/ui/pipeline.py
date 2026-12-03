@@ -39,7 +39,20 @@ from mosaic.analysis import (
 from mosaic.data_directory import get_tcga_cache_directory
 from mosaic.build_info import format_provenance, get_provenance
 from mosaic.slide_validation import slide_read_error
+from mosaic.maintenance import touch_dirs
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
+
+
+def _slide_path(slide) -> str:
+    """Filesystem path of a slide input.
+
+    TCGA slides arrive as Path objects, whose .name is only the filename;
+    uploads arrive as str paths or file objects whose .name is the path.
+    """
+    if isinstance(slide, (str, os.PathLike)):
+        return str(slide)
+    return slide.name
+
 
 AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
 PALADIN_NOTE = (
@@ -266,6 +279,9 @@ def analyze_slides(
             import tempfile
 
             user_dir = Path(tempfile.mkdtemp(prefix="mosaic_"))
+    # The session folder may have been reaped while the tab sat idle.
+    user_dir = Path(user_dir)
+    user_dir.mkdir(parents=True, exist_ok=True)
 
     # Handle empty settings_input (e.g., when dataframe is hidden for single slide)
     # Regenerate settings from dropdowns if settings_input is empty
@@ -321,11 +337,7 @@ def analyze_slides(
     # Fail early with a clear message for files that are not readable slides
     # (the upload widget only checks the extension).
     for slide in slides:
-        # TCGA slides arrive as Path objects, whose .name is only the filename;
-        # uploads arrive as str paths or file objects whose .name is the path.
-        if not isinstance(slide, (str, os.PathLike)):
-            slide = slide.name
-        error = slide_read_error(slide)
+        error = slide_read_error(_slide_path(slide))
         if error:
             raise gr.Error(error)
 
@@ -414,8 +426,12 @@ def analyze_slides(
 
         total_samples = len(sample_groups)
         sample_idx = 0
+        in_use = [user_dir] + [Path(_slide_path(s)).parent for s in slides]
 
         for sample_id, slide_list in sample_groups.items():
+            # Keep this run's folders fresh so reap_ephemeral leaves them alone.
+            touch_dirs(in_use)
+
             # ---- progress label helper ----
             class SlideProgressWrapper:
                 def __init__(self, base_progress, s_idx, total, label):
@@ -859,6 +875,7 @@ def analyze_slides(
         ]
         combined_aeon_results["Cancer Subtype"] = cancer_subtype_names
 
+        user_dir.mkdir(parents=True, exist_ok=True)
         aeon_output_path = user_dir / f"aeon_results-{timestamp}.csv"
         combined_aeon_results.to_csv(aeon_output_path)
 
@@ -884,6 +901,12 @@ def analyze_slides(
                     f"> **MSI-high ({score:.2f}) for {where}:** MSS-specific "
                     "biomarkers were not run."
                 )
+            elif pd.isna(score):
+                where = msi["Slide"] if "Slide" in msi else msi["Cancer Subtype"]
+                msi_notes.append(
+                    f"> **MSI status unknown for {where}:** the MSI model failed, "
+                    "so MSS-specific biomarkers were not run."
+                )
 
         subtype_codes = combined_paladin_results["Cancer Subtype"].copy()
         cancer_subtype_names = [
@@ -899,6 +922,7 @@ def analyze_slides(
             "Prob. Present"
         ].round(3)
 
+        user_dir.mkdir(parents=True, exist_ok=True)
         paladin_output_path = user_dir / f"paladin_results-{timestamp}.csv"
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)

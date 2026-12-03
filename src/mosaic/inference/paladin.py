@@ -358,6 +358,9 @@ def run(
                             weights_label(model_map[cancer_subtype]["MSI_TYPE"]),
                         )
                     )
+                    # MSS-specific models are only valid for MSS cases; with MSI
+                    # status unknown, skip them rather than report them ungated.
+                    continue
 
             for target, model in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above
@@ -501,6 +504,9 @@ def run_with_models(
                             weights_label(model_path),
                         )
                     )
+                    # MSS-specific models are only valid for MSS cases; with MSI
+                    # status unknown, skip them rather than report them ungated.
+                    continue
 
             for target, model_path_str in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above

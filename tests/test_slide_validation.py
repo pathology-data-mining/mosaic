@@ -42,3 +42,28 @@ def test_missing_file_rejected(tmp_path):
 @pytest.mark.skipif(not REAL_SLIDE.exists(), reason="test slide not available")
 def test_real_slide_accepted():
     assert slide_read_error(REAL_SLIDE) is None
+
+
+@pytest.mark.real_slide_check
+def test_works_with_backends_without_level_count(tmp_path, monkeypatch):
+    """cuCIM/OME-Zarr wrappers expose level_dimensions but not level_count."""
+    import mussel.utils.wsi_backend as backend
+
+    from mosaic.slide_validation import slide_read_error
+
+    class MinimalSlide:
+        level_dimensions = [(1000, 800), (250, 200)]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read_region(self, location, level, size):
+            assert level == 1 and size == (16, 16)
+
+    slide = tmp_path / "s.svs"
+    slide.write_bytes(b"x")
+    monkeypatch.setattr(backend, "open_slide", lambda path: MinimalSlide())
+    assert slide_read_error(slide) is None

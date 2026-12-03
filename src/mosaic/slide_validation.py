@@ -20,7 +20,8 @@ def slide_read_error(path) -> str | None:
         from mussel.utils.wsi_backend import open_slide
 
         with open_slide(str(path)) as slide:
-            level = slide.level_count - 1
+            # level_count is TiffSlide-only; level_dimensions is in every backend.
+            level = len(slide.level_dimensions) - 1
             width, height = slide.level_dimensions[level]
             if width < 1 or height < 1:
                 raise ValueError("slide has no pixels")

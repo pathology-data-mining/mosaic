@@ -1,0 +1,39 @@
+{
+  "aeon_top5": [
+    [
+      "HGSOC",
+      0.896697
+    ],
+    [
+      "OCS",
+      0.01956
+    ],
+    [
+      "IDC",
+      0.014306
+    ],
+    [
+      "USC",
+      0.012834
+    ],
+    [
+      "LUAD",
+      0.009521
+    ]
+  ],
+  "paladin": {
+    "HGSOC|AGO2_Amp": 0.126701,
+    "HGSOC|AGO2_ONCOGENIC": 0.108571,
+    "HGSOC|AKT2_ONCOGENIC": 0.071743,
+    "HGSOC|BRCA1_ONCOGENIC": 0.123045,
+    "HGSOC|CEBPA_Amp": 0.062468,
+    "HGSOC|NF1_ONCOGENIC": 0.09952,
+    "HGSOC|PRKCI_Amp": 0.068851,
+    "HGSOC|TP53_ONCOGENIC": 0.943786,
+    "HGSOC|ZRSR2_HomDel": 0.062201,
+    "HGSOC|ZRSR2_ONCOGENIC": 0.064125
+  },
+  "paladin_weights": [
+    "Subtype-specific"
+  ]
+}

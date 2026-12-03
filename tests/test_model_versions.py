@@ -51,7 +51,9 @@ def test_no_unpinned_model_references_in_source():
 def test_paladin_on_demand_download_passes_revision(tmp_path, monkeypatch):
     from mosaic import model_manager
 
-    monkeypatch.setattr(model_manager, "get_data_directory", lambda: tmp_path)
+    hub = tmp_path / "hub"
+    snapshot = hub / "models--org--repo" / "snapshots" / "abc"
+    monkeypatch.setattr(model_manager, "get_data_directory", lambda: snapshot)
     cache = model_manager.ModelCache.__new__(model_manager.ModelCache)
     cache.aggressive_memory_mgmt = True
     cache.paladin_models = {}
@@ -61,8 +63,11 @@ def test_paladin_on_demand_download_passes_revision(tmp_path, monkeypatch):
     ) as dl:
         try:
             model_manager.load_paladin_model_for_inference(
-                cache, tmp_path / "paladin_ats" / "x.pkl"
+                cache, snapshot / "paladin_ats" / "x.pkl"
             )
         except RuntimeError:
             pass
     assert dl.call_args.kwargs["revision"] == MODEL_REPO_REVISION
+    # The HF cache root, not the repo folder (which nests a second cache).
+    assert Path(dl.call_args.kwargs["cache_dir"]) == hub
+    assert dl.call_args.kwargs["filename"] == "paladin_ats/x.pkl"

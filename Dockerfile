@@ -26,7 +26,9 @@ LABEL org.opencontainers.image.version=$IMAGE_TAG
 COPY pyproject.toml uv.lock README.md ./
 COPY .git/ ./.git/
 COPY src/ ./src/
-COPY data/*.csv data/metadata/ ./data/
+# COPY of a directory copies its contents, so metadata/ needs its own line.
+COPY data/*.csv ./data/
+COPY data/metadata/ ./data/metadata/
 
 # Install exactly the versions in uv.lock (all deps are public HTTPS).
 # --frozen fails the build if uv.lock is out of date instead of re-resolving,

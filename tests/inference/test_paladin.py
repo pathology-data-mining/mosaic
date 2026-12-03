@@ -415,6 +415,8 @@ class TestMsiGating:
         from mosaic.inference.paladin import run_with_models
 
         def fake_run(device, dataset, model, num_workers, batch_size):
+            if model == "msi" and msi_score is None:
+                raise RuntimeError("MSI model failed")
             return msi_score if model == "msi" else 0.3
 
         def fake_load(cache, path):
@@ -442,4 +444,30 @@ class TestMsiGating:
 
     def test_threshold_is_inclusive(self, model_map_csv):
         df = self._run(model_map_csv, 0.5)
+        assert list(df["Biomarker"]) == ["MSI_TYPE"]
+
+    def test_msi_failure_skips_mss_models(self, model_map_csv):
+        """With MSI status unknown, MSS-only models must not run ungated."""
+        df = self._run(model_map_csv, None)
+        assert list(df["Biomarker"]) == ["MSI_TYPE"]
+        assert df["Prob. Present"].isna().all()
+
+    def test_msi_failure_skips_mss_models_single_slide_path(self, model_map_csv):
+        from unittest.mock import patch
+
+        from mosaic.inference.paladin import run
+
+        def fake_run_model(device, dataset, model_path, num_workers, batch_size):
+            if "msi" in str(model_path):
+                raise RuntimeError("MSI model failed")
+            return 0.3
+
+        with patch("mosaic.inference.paladin.run_model", fake_run_model):
+            df = run(
+                features=np.random.rand(10, 768).astype(np.float32),
+                cancer_subtype_codes=["COAD"],
+                model_map_path=model_map_csv,
+                num_workers=0,
+                use_cpu=True,
+            )
         assert list(df["Biomarker"]) == ["MSI_TYPE"]

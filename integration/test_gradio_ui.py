@@ -187,6 +187,10 @@ class TestAnalysisPipeline:
             patch("mosaic.ui.pipeline.load_analysis_results", return_value=None),
             # Models are mocked here, so the fake slide is not a real WSI
             patch("mosaic.ui.pipeline.slide_read_error", return_value=None),
+            patch(
+                "mosaic.ui.pipeline.get_oncotree_code_name",
+                side_effect=lambda code: f"Name {code}",
+            ),
         ):
             client = Client(gradio_server["url"], verbose=False)
 
