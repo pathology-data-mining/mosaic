@@ -471,3 +471,37 @@ class TestMsiGating:
                 use_cpu=True,
             )
         assert list(df["Biomarker"]) == ["MSI_TYPE"]
+
+
+def test_stop_request_is_not_recorded_as_a_failed_model(tmp_path):
+    """A cancelled run must stop, not turn every remaining model into NaN."""
+    from unittest.mock import MagicMock, patch
+
+    from mosaic.inference.paladin import run_with_models
+    from mosaic.run_control import AnalysisStopped
+
+    map_csv = tmp_path / "paladin_model_map.csv"
+    with map_csv.open("w", newline="") as f:
+        csv.writer(f).writerows(
+            [
+                ["cancer_subtype", "target_name", "model_path"],
+                ["LUAD", "EGFR", "data/paladin/egfr.pkl"],
+                ["LUAD", "KRAS", "data/paladin/kras.pkl"],
+            ]
+        )
+
+    def stop(*args, **kwargs):
+        raise AnalysisStopped("Analysis cancelled.")
+
+    with (
+        patch("mosaic.model_manager.load_paladin_model_for_inference", lambda c, p: p),
+        patch("mosaic.inference.paladin.run_model_with_preloaded", stop),
+        pytest.raises(AnalysisStopped),
+    ):
+        run_with_models(
+            features=np.random.rand(10, 768).astype(np.float32),
+            cancer_subtype_codes=["LUAD"],
+            model_cache=MagicMock(aggressive_memory_mgmt=False, device="cpu"),
+            model_map_path=str(map_csv),
+            num_workers=0,
+        )

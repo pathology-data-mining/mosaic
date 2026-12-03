@@ -39,6 +39,7 @@ class GpuQueue:
         self._running: dict[int, dict] = {}
         self._durations: deque[float] = deque(maxlen=20)
         self._tickets = itertools.count(1)
+        self._owners: dict[int, str] = {}  # ticket -> owner, waiting or running
 
     # -- estimates ---------------------------------------------------------
     def _typical_job_sec(self) -> float:
@@ -70,13 +71,21 @@ class GpuQueue:
         self,
         on_wait: Optional[Callable[[int, float], None]] = None,
         poll_sec: float = 5.0,
+        owner: Optional[str] = None,
     ) -> int:
         """Block until a GPU slot is free; return a ticket for release().
 
         on_wait(ahead, eta_sec) is called (outside the lock) every poll_sec
-        while waiting.
+        while waiting; it may raise to give up. An owner (user) may hold only
+        one ticket at a time, waiting or running.
         """
         with self._cond:
+            if owner is not None and owner in self._owners.values():
+                raise GpuBusyError(
+                    "You already have an analysis running or waiting for the "
+                    "GPU. Wait for it to finish, or cancel it, before starting "
+                    "another."
+                )
             if len(self._waiting) >= self.max_waiting:
                 raise GpuBusyError(
                     f"Mosaic is busy: {len(self._waiting)} analyses are already "
@@ -84,6 +93,8 @@ class GpuQueue:
                 )
             ticket = next(self._tickets)
             self._waiting.append(ticket)
+            if owner is not None:
+                self._owners[ticket] = owner
         try:
             while True:
                 with self._cond:
@@ -101,6 +112,7 @@ class GpuQueue:
                         self._cond.wait(timeout=poll_sec)
         except BaseException:
             with self._cond:
+                self._owners.pop(ticket, None)
                 if ticket in self._waiting:
                     self._waiting.remove(ticket)
                     self._cond.notify_all()
@@ -110,6 +122,7 @@ class GpuQueue:
         """Free the slot held by ticket and wake the next waiter."""
         with self._cond:
             job = self._running.pop(ticket, None)
+            self._owners.pop(ticket, None)
             if job is not None:
                 self._durations.append(time.monotonic() - job["start"])
             self._cond.notify_all()

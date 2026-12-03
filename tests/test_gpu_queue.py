@@ -89,3 +89,15 @@ def test_format_wait():
     assert "3 analyses ahead" in format_wait(3, 1800) and "about 30 min" in format_wait(
         3, 1800
     )
+
+
+def test_one_ticket_per_owner():
+    q = GpuQueue(slots=1)
+    t = q.acquire(owner="alice")
+    with pytest.raises(GpuBusyError, match="already have an analysis"):
+        q.acquire(owner="alice")
+    other = threading.Thread(target=lambda: q.release(q.acquire(owner="bob")))
+    other.start()
+    q.release(t)
+    other.join(timeout=5)
+    q.release(q.acquire(owner="alice"))  # free again after release

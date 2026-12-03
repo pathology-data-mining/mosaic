@@ -9,6 +9,8 @@ from PIL import Image
 from mosaic import health
 from mosaic.gpu_queue import gpu_queue
 from mosaic.ui import pipeline
+from mosaic import run_control as run_control_mod
+from mosaic.run_control import RunControl
 from mosaic.ui.app import analyze_slides, set_cancer_subtype_maps
 
 
@@ -144,3 +146,111 @@ def test_healthz_reports_unhealthy():
         assert resp.status_code == 503 and b"test" in resp.body
     finally:
         health._reset_for_tests()
+
+
+class _Recorder(RunControl):
+    made = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _Recorder.made.append(self)
+
+
+@pytest.fixture
+def recorder(monkeypatch):
+    _Recorder.made = []
+    monkeypatch.setattr("mosaic.ui.pipeline.RunControl", _Recorder)
+    return _Recorder
+
+
+def test_cancel_mid_analysis_stops_and_frees_gpu(maps, tcga_slide, tmp_path, recorder):
+    import gradio as gr
+
+    _, slide = tcga_slide
+
+    def analyze(**kwargs):
+        recorder.made[-1].cancel()  # user clicks Cancel
+        kwargs["progress"](0.5, desc="Extracting features")  # next stage check
+        pytest.fail("analysis continued after cancel")
+
+    with (
+        patch("mosaic.ui.pipeline.analyze_slide", side_effect=analyze),
+        pytest.raises(gr.Error, match="cancelled"),
+    ):
+        _run(slide, tmp_path / "out")
+    assert gpu_queue.status()["running"] == []
+
+
+def test_run_budget_returns_finished_samples_with_note(
+    maps, tmp_path, recorder, monkeypatch
+):
+    slides = []
+    for name in ("a.svs", "b.svs"):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        slides.append(path)
+    settings = pd.DataFrame(
+        {
+            "Slide": [s.name for s in slides],
+            "Site Type": ["Primary"] * 2,
+            "Sex": ["Female"] * 2,
+            "Tissue Site": ["Unknown"] * 2,
+            "Cancer Subtype": ["Unknown"] * 2,
+            "Segmentation Config": ["Biopsy"] * 2,
+        }
+    )
+    monkeypatch.setattr(run_control_mod, "MAX_RUN_SEC", 0.0)
+    original_init = _Recorder.__init__
+
+    def tiny_budget(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        self.max_run_sec = 0.0
+
+    monkeypatch.setattr(_Recorder, "__init__", tiny_budget)
+    with (
+        patch("mosaic.ui.pipeline.analyze_slide", side_effect=lambda **k: results()),
+        patch("mosaic.ui.pipeline.load_all_models", return_value=MagicMock()),
+    ):
+        final = list(
+            analyze_slides(
+                slides,
+                settings,
+                "Primary",
+                "Female",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                tmp_path / "out",
+            )
+        )[-1]
+    note = final[6]["value"]
+    assert "Stopped after 1 of 2 samples" in note
+    assert len(final[1]) == 1  # the finished sample's mask is returned
+
+
+def test_slide_cap(maps, tcga_slide, tmp_path, monkeypatch):
+    import gradio as gr
+
+    _, slide = tcga_slide
+    monkeypatch.setattr(run_control_mod, "MAX_SLIDES_PER_RUN", 0)
+    _run_patched = patch(
+        "mosaic.ui.pipeline.analyze_slide", side_effect=lambda **k: results()
+    )
+    with _run_patched:
+        _run(slide, tmp_path / "ok")  # 0 = no limit
+    monkeypatch.setattr(run_control_mod, "MAX_SLIDES_PER_RUN", 1)
+    with pytest.raises(gr.Error, match="at most 1 slides"):
+        list(
+            analyze_slides(
+                [slide, slide],
+                None,
+                "Primary",
+                "Female",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                tmp_path / "out",
+            )
+        )

@@ -34,7 +34,7 @@ from mosaic.ui.utils import (
     SEX_OPTIONS,
     SETTINGS_COLUMNS,
 )
-from mosaic import health
+from mosaic import health, run_control
 from mosaic.gpu_queue import gpu_queue
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
@@ -525,6 +525,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 with gr.Row():
                     clear_button = gr.Button("Clear")
                     analyze_button = gr.Button("Analyze", variant="primary")
+                    cancel_button = gr.Button("Cancel", variant="stop", visible=False)
             with gr.Column():
                 gr.Markdown(
                     """
@@ -1237,6 +1238,11 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             )
 
         analyze_button.click(
+            lambda: gr.update(visible=True),
+            outputs=[cancel_button],
+            queue=False,
+        )
+        analyze_event = analyze_button.click(
             analyze_with_tcga_support,
             inputs=[
                 input_mode,
@@ -1274,6 +1280,28 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_limit=gpu_queue.slots + gpu_queue.max_waiting,
             concurrency_id="analyze",
             show_progress_on=paladin_output_table,
+        )
+        analyze_event.then(
+            lambda: gr.update(visible=False),
+            outputs=[cancel_button],
+            queue=False,
+        )
+
+        def cancel_analysis(request: gr.Request):
+            """Stop this session's run; the worker thread sees the flag."""
+            if run_control.cancel_session(request.session_hash if request else None):
+                gr.Info("Analysis cancelled.")
+            return (
+                gr.update(visible=False),
+                gr.update(interactive=True),
+                gr.update(interactive=True),
+            )
+
+        cancel_button.click(
+            cancel_analysis,
+            outputs=[cancel_button, analyze_button, clear_button],
+            cancels=[analyze_event],
+            queue=False,
         )
         settings_input.change(
             lambda df: validate_settings(
