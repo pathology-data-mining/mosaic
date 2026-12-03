@@ -325,3 +325,34 @@ class TestMultiSlideSampleAggregation:
             20,
             512,
         ), "Features from both slides should be concatenated"
+
+
+class TestResolveCancerSubtype:
+    """User-supplied cancer subtypes may be display names or OncoTree codes;
+    anything else must fail clearly instead of yielding an empty panel."""
+
+    NAME_MAP = {
+        "Unknown": "UNK",
+        "High-Grade Serous Ovarian Cancer (HGSOC)": "HGSOC",
+    }
+
+    def test_display_name(self):
+        from mosaic.analysis import resolve_cancer_subtype_code
+
+        assert (
+            resolve_cancer_subtype_code(
+                "High-Grade Serous Ovarian Cancer (HGSOC)", self.NAME_MAP
+            )
+            == "HGSOC"
+        )
+
+    def test_code(self):
+        from mosaic.analysis import resolve_cancer_subtype_code
+
+        assert resolve_cancer_subtype_code("HGSOC", self.NAME_MAP) == "HGSOC"
+
+    def test_unknown_value_raises(self):
+        from mosaic.analysis import resolve_cancer_subtype_code
+
+        with pytest.raises(ValueError, match="Unrecognised cancer subtype"):
+            resolve_cancer_subtype_code("Ovarian-ish", self.NAME_MAP)
