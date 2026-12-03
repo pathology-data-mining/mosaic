@@ -34,6 +34,7 @@ from mosaic.ui.utils import (
     SETTINGS_COLUMNS,
 )
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
 from mosaic.tcga import (
     download_results_from_hf,
     fetch_slide,
@@ -181,8 +182,13 @@ Visual representation of tissue segmentation showing analyzed regions
 
 **Biomarker Predictions:**
 - Uses **Paladin model** for biomarker inference
-- Biomarkers are cancer-subtype specific
+- Each cancer subtype has its own panel of biomarkers
 - Scores indicate predicted expression/mutation status
+- **Paladin Biomarker Weights** chooses which models predict that panel:
+  - **Pan-cancer (ATS)** (default): one model per biomarker, trained jointly across 41 cancer types
+  - **Subtype-specific**: the original models, one per cancer subtype and biomarker
+  - The panel is the same either way. Subtypes the pan-cancer models don't cover (AASTR, ASTR, GB, MFH, THPA) always use subtype-specific models.
+  - The **Weights** column in the results shows which models produced each prediction
 
 **OncoTree Codes:**
 Standardized cancer classification system (e.g., LUAD = Lung Adenocarcinoma, BRCA = Breast Invasive Carcinoma). Learn more at [oncotree.mskcc.org](https://oncotree.mskcc.org/)
@@ -450,6 +456,17 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     value="Biopsy",
                     info="Biopsy: small samples | Resection: surgical specimens | TCGA: TCGA-compatible slides",
                 )
+                paladin_weights_radio = gr.Radio(
+                    choices=[
+                        (label, value)
+                        for value, label in PALADIN_WEIGHTS_LABELS.items()
+                    ],
+                    value=DEFAULT_PALADIN_WEIGHTS,
+                    label="Paladin Biomarker Weights",
+                    info="Pan-cancer (default): one model per biomarker, trained "
+                    "across 41 cancer types. Subtype-specific: the original "
+                    "per-subtype models.",
+                )
                 with gr.Row():
                     settings_input = gr.Dataframe(
                         headers=SETTINGS_COLUMNS,
@@ -502,16 +519,25 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     visible=False,
                 )
                 paladin_output_table = gr.Dataframe(
-                    headers=["Slide", "Cancer Subtype", "Biomarker", "Prob. Present"],
+                    headers=[
+                        "Slide",
+                        "Cancer Subtype",
+                        "Biomarker",
+                        "Prob. Present",
+                        "Weights",
+                    ],
                     label="Paladin — Biomarker Predictions",
-                    datatype=["str", "str", "str", "number"],
-                    column_widths=["20%", "25%", "45%", "10%"],
+                    # Explicit datatype per column is required: without it
+                    # Gradio's table freezes the browser after results arrive.
+                    datatype=["str", "str", "str", "number", "str"],
+                    column_widths=["17%", "23%", "30%", "12%", "18%"],
                     wrap=True,
                     elem_id="paladin-results-table",
                 )
                 paladin_note = gr.Markdown(
                     "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
-                    "Near 1.0 = likely present, near 0.0 = likely absent.",
+                    "Near 1.0 = likely present, near 0.0 = likely absent. "
+                    "**Weights:** which Paladin models produced each prediction.",
                     visible=False,
                 )
                 paladin_download_button = gr.DownloadButton(
@@ -1120,6 +1146,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             user_dir,
             slide_ids,
             session_id,
+            paladin_weights=DEFAULT_PALADIN_WEIGHTS,
             progress=gr.Progress(track_tqdm=True),
             request: gr.Request = None,
             profile: Optional[gr.OAuthProfile] = None,
@@ -1167,6 +1194,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 user_dir,
                 slide_ids=slide_ids,
                 session_id=session_id,
+                paladin_weights=paladin_weights,
                 progress=progress,
                 request=request,
                 profile=profile,
@@ -1188,6 +1216,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 user_dir_state,
                 slide_ids_state,
                 session_id_input,
+                paladin_weights_radio,
             ],
             outputs=[
                 settings_input,

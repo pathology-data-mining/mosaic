@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mosaic.data_directory import PALADIN_ATS_MODEL_MAP
 from mosaic.inference.paladin import (
     UsageError,
     load_aeon_scores,
@@ -62,6 +63,79 @@ class TestLoadModelMap:
         """Test that cancer subtypes can have multiple targets."""
         model_map = load_model_map(temp_model_map_csv)
         assert len(model_map["LUAD"]) == 2
+
+    def test_no_ats_map_means_subtype_weights(self, temp_model_map_csv):
+        """Without an ATS map next to the legacy map, both modes load it as-is."""
+        for weights in ("ats", "subtype"):
+            model_map = load_model_map(temp_model_map_csv, weights=weights)
+            assert model_map["LUAD"]["EGFR"] == "/path/to/luad_egfr.pkl"
+
+
+class TestLoadModelMapWeights:
+    """load_model_map with a sibling Paladin-ATS map (paladin_ats_model_map.csv)."""
+
+    @staticmethod
+    def _write(path, rows):
+        with path.open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [["cancer_subtype", "target_name", "model_path"], *rows]
+            )
+        return path
+
+    @pytest.fixture
+    def model_map_csv(self, tmp_path):
+        legacy = self._write(
+            tmp_path / "paladin_model_map.csv",
+            [
+                ["LUAD", "EGFR", "sub/luad_egfr.pkl"],
+                ["LUAD", "KRAS", "sub/luad_kras.pkl"],
+                # Subtype without ATS coverage: ATS mode falls back
+                ["GB", "IDH1", "sub/gb_idh1.pkl"],
+            ],
+        )
+        self._write(
+            tmp_path / PALADIN_ATS_MODEL_MAP,
+            [
+                ["LUAD", "EGFR", "ats/egfr.pkl"],
+                ["LUAD", "KRAS", "ats/kras.pkl"],
+                # Not in the legacy panel for LUAD: must not be added
+                ["LUAD", "ALK", "ats/alk.pkl"],
+            ],
+        )
+        return str(legacy)
+
+    def test_default_is_ats(self, model_map_csv):
+        model_map = load_model_map(model_map_csv)
+        assert model_map["LUAD"] == {"EGFR": "ats/egfr.pkl", "KRAS": "ats/kras.pkl"}
+
+    def test_subtype_mode_uses_subtype_weights(self, model_map_csv):
+        model_map = load_model_map(model_map_csv, weights="subtype")
+        assert model_map["LUAD"] == {
+            "EGFR": "sub/luad_egfr.pkl",
+            "KRAS": "sub/luad_kras.pkl",
+        }
+
+    def test_ats_falls_back_to_subtype_weights(self, model_map_csv):
+        model_map = load_model_map(model_map_csv, weights="ats")
+        assert model_map["GB"] == {"IDH1": "sub/gb_idh1.pkl"}
+
+    def test_ats_never_changes_the_panel(self, model_map_csv):
+        """The legacy map defines each subtype's targets; ATS only swaps weights."""
+        model_map = load_model_map(model_map_csv, weights="ats")
+        assert "ALK" not in model_map["LUAD"]
+
+    def test_new_legacy_target_uses_subtype_weights(self, model_map_csv, tmp_path):
+        """A target added to the legacy map later (e.g. by sync_paladin_models.py)
+        is picked up without rebuilding the ATS map."""
+        with open(model_map_csv, "a", newline="") as f:
+            csv.writer(f).writerow(["LUAD", "MET", "sub/luad_met.pkl"])
+        model_map = load_model_map(model_map_csv, weights="ats")
+        assert model_map["LUAD"]["MET"] == "sub/luad_met.pkl"
+        assert model_map["LUAD"]["EGFR"] == "ats/egfr.pkl"
+
+    def test_invalid_weights_rejected(self, model_map_csv):
+        with pytest.raises(ValueError, match="weights"):
+            load_model_map(model_map_csv, weights="pan")
 
 
 class TestLoadAeonScores:
@@ -209,3 +283,65 @@ class TestUsageError:
         message = "Test error message"
         with pytest.raises(UsageError, match=message):
             raise UsageError(message)
+
+
+class TestPaladinWeightsProvenance:
+    """Each Paladin result row records which weights produced it."""
+
+    @pytest.fixture
+    def model_map_csv(self, tmp_path):
+        rows = [
+            ["cancer_subtype", "target_name", "model_path"],
+            ["LUAD", "EGFR", "data/paladin/luad_egfr.pkl"],
+            ["LUAD", "KRAS", "data/paladin_redo/luad_kras.pkl"],
+        ]
+        with (tmp_path / "paladin_model_map.csv").open("w", newline="") as f:
+            csv.writer(f).writerows(rows)
+        with (tmp_path / PALADIN_ATS_MODEL_MAP).open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [
+                    ["cancer_subtype", "target_name", "model_path"],
+                    # Only EGFR has an ATS model; KRAS falls back to subtype weights
+                    ["LUAD", "EGFR", "data/paladin_ats/EGFR__abc.model.pkl"],
+                ]
+            )
+        return str(tmp_path / "paladin_model_map.csv")
+
+    def _run(self, model_map_csv, weights):
+        from unittest.mock import MagicMock, patch
+
+        from mosaic.inference.paladin import run_with_models
+
+        cache = MagicMock(aggressive_memory_mgmt=False, device="cpu")
+        with (
+            patch("mosaic.model_manager.load_paladin_model_for_inference"),
+            patch(
+                "mosaic.inference.paladin.run_model_with_preloaded", return_value=0.5
+            ),
+        ):
+            return run_with_models(
+                features=np.random.rand(10, 768).astype(np.float32),
+                cancer_subtype_codes=["LUAD"],
+                model_cache=cache,
+                model_map_path=model_map_csv,
+                paladin_weights=weights,
+                num_workers=0,
+            )
+
+    def test_ats_rows_labelled_per_model(self, model_map_csv):
+        df = self._run(model_map_csv, "ats")
+        assert list(df.columns) == [
+            "Cancer Subtype",
+            "Biomarker",
+            "Prob. Present",
+            "Weights",
+        ]
+        weights = dict(zip(df["Biomarker"], df["Weights"]))
+        assert weights == {
+            "EGFR": "Pan-cancer (ATS)",
+            "KRAS": "Subtype-specific",  # no ATS model: fallback is visible
+        }
+
+    def test_subtype_mode_rows_labelled_subtype(self, model_map_csv):
+        df = self._run(model_map_csv, "subtype")
+        assert set(df["Weights"]) == {"Subtype-specific"}

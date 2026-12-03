@@ -93,6 +93,230 @@ class TestGeneratorBehavior:
         # Verify it's a generator
         assert inspect.isgenerator(result)
 
+    @staticmethod
+    def _fresh_results(*args, **kwargs):
+        from PIL import Image
+
+        return (
+            Image.new("RGB", (100, 100), color="red"),
+            pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}),
+            pd.DataFrame(
+                {
+                    "Cancer Subtype": ["LUAD"],
+                    "Biomarker": ["TP53"],
+                    "Prob. Present": [0.85],
+                }
+            ),
+        )
+
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_single_slide_uses_current_dropdowns_over_stale_row(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        sample_files_single,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """Regression: clicking Analyze right after changing a dropdown used the
+        hidden settings row before the dropdown's update reached it, so the
+        slide was analyzed with the previous value (e.g. Tissue Site Unknown).
+        """
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_analyze.side_effect = self._fresh_results
+
+        stale_row = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs"],
+                "Site Type": ["Primary"],
+                "Sex": ["Female"],
+                "Tissue Site": ["Unknown"],  # dropdown already says Ovary
+                "Cancer Subtype": ["Unknown"],
+                "Segmentation Config": ["Biopsy"],
+                "Sample ID": ["test_slide_1"],
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_single,
+                stale_row,
+                "Metastatic",
+                "Female",
+                "Ovary",
+                "Unknown",
+                "",
+                "Resection",
+                temp_output_dir,
+            )
+        )
+
+        kwargs = mock_analyze.call_args.kwargs
+        assert kwargs["tissue_site"] == "Ovary"
+        assert kwargs["site_type"] == "Metastatic"
+        assert kwargs["seg_config"] == "Resection"
+
+    @patch("mosaic.ui.pipeline.load_all_models")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_multi_slide_keeps_per_row_settings(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_load_models,
+        sample_files_multiple,
+        mock_model_cache,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """With several slides the table is visible and editable per row, so
+        its values are used as-is rather than overwritten by the dropdowns."""
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_load_models.return_value = mock_model_cache
+        mock_analyze.side_effect = self._fresh_results
+
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs", "test_slide_2.svs", "test_slide_3.svs"],
+                "Site Type": ["Primary"] * 3,
+                "Sex": ["Male", "Female", "Male"],
+                "Tissue Site": ["Liver", "Ovary", "Lung"],
+                "Cancer Subtype": ["Unknown"] * 3,
+                "Segmentation Config": ["Biopsy"] * 3,
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_multiple,
+                settings_df,
+                "Primary",
+                "Male",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+            )
+        )
+
+        sites = sorted(c.kwargs["tissue_site"] for c in mock_analyze.call_args_list)
+        assert sites == ["Liver", "Lung", "Ovary"]
+
+    @patch("mosaic.user_results.save_analysis_results")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_saved_results_record_paladin_weights(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_save,
+        sample_files_single,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """My Results must record which weights produced a result, so two runs
+        of the same slide with different weights can be told apart."""
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_analyze.side_effect = self._fresh_results
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs"],
+                "Site Type": ["Primary"],
+                "Sex": ["Female"],
+                "Tissue Site": ["Unknown"],
+                "Cancer Subtype": ["Unknown"],
+                "Segmentation Config": ["Biopsy"],
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_single,
+                settings_df,
+                "Primary",
+                "Female",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+                paladin_weights="subtype",
+            )
+        )
+        assert mock_save.call_args.kwargs["settings"]["paladin_weights"] == "subtype"
+
+    @pytest.mark.parametrize("weights", ["ats", "subtype"])
+    @patch("mosaic.ui.pipeline.load_all_models")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_paladin_weights_reach_analyze_slide(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_load_models,
+        weights,
+        sample_files_multiple,
+        mock_analyze_slide_results,
+        mock_model_cache,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """The Paladin weights chosen in the UI are used for every slide."""
+        cancer_subtype_name_map, reversed_map, cancer_subtypes = (
+            mock_cancer_subtype_maps
+        )
+        set_cancer_subtype_maps(cancer_subtype_name_map, reversed_map, cancer_subtypes)
+        mock_create_dir.return_value = temp_output_dir
+        mock_load_models.return_value = mock_model_cache
+
+        def fresh_results(*args, **kwargs):
+            from PIL import Image
+
+            return (
+                Image.new("RGB", (100, 100), color="red"),
+                pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}),
+                pd.DataFrame(
+                    {
+                        "Cancer Subtype": ["LUAD"],
+                        "Biomarker": ["TP53"],
+                        "Prob. Present": [0.85],
+                    }
+                ),
+            )
+
+        mock_analyze.side_effect = fresh_results
+
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs", "test_slide_2.svs", "test_slide_3.svs"],
+                "Site Type": ["Primary"] * 3,
+                "Sex": ["Male"] * 3,
+                "Tissue Site": ["Unknown"] * 3,
+                "Cancer Subtype": ["Unknown"] * 3,
+                "Segmentation Config": ["Biopsy"] * 3,
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_multiple,
+                settings_df,
+                "Primary",
+                "Unknown",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+                paladin_weights=weights,
+            )
+        )
+
+        assert mock_analyze.call_count == 3
+        for call in mock_analyze.call_args_list:
+            assert call.kwargs["paladin_weights"] == weights
+
     @patch("mosaic.ui.pipeline.load_all_models")
     @patch("mosaic.ui.pipeline.analyze_slide")
     @patch("mosaic.ui.app.create_user_directory")

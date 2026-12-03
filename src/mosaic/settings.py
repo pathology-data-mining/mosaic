@@ -22,6 +22,16 @@ from mosaic.data_directory import get_data_directory
 IHC_SUBTYPES = ["", "HR+/HER2+", "HR+/HER2-", "HR-/HER2+", "HR-/HER2-"]
 SEX_OPTIONS = ["Male", "Female"]
 
+# Which Paladin weights to use for each (cancer subtype, target):
+# "ats" — pan-cancer Paladin-ATS models trained jointly on many OncoTree codes
+#         (default); falls back to subtype-specific weights where no ATS model
+#         covers the subtype.
+# "subtype" — the original subtype-specific models.
+PALADIN_WEIGHTS = ("ats", "subtype")
+DEFAULT_PALADIN_WEIGHTS = "ats"
+# Display labels, used for the UI switch and the "Weights" result column.
+PALADIN_WEIGHTS_LABELS = {"ats": "Pan-cancer (ATS)", "subtype": "Subtype-specific"}
+
 SETTINGS_COLUMNS = [
     "Slide",
     "Site Type",

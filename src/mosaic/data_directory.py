@@ -51,6 +51,13 @@ def set_data_directory(path):
     os.environ["MOSAIC_DATA_DIR"] = str(_MODEL_DATA_DIR)
 
 
+# Paladin-ATS weights: one row per (cancer subtype, target) the ATS models
+# cover, stored next to paladin_model_map.csv. The legacy map stays the single
+# source of each subtype's target panel and subtype-specific weights; the ATS
+# map only swaps in other weights for (subtype, target) pairs it lists.
+PALADIN_ATS_MODEL_MAP = "paladin_ats_model_map.csv"
+
+
 # Global variable to store the TCGA cache directory path
 _TCGA_CACHE_DIR = None
 

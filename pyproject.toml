@@ -19,7 +19,7 @@ dependencies = [
   "lightning>=2.6.0",
   "loguru>=0.7.3",
   "memory-profiler>=0.61.0",
-  "mussel[torch-gpu]",
+  "mussel-pathology[torch-gpu]",
   "nn-template-core==0.4.0",
   "numpy>=1.24.0,<2.0",
   "paladin",
@@ -43,6 +43,7 @@ dev = [
   "pytest-cov>=6.0.0",
   "pytest-mock>=3.14.0",
   "pytest-playwright>=0.5.0",
+  "pytest-timeout>=2.3.0",  # --timeout in scripts/submit_e2e_test.sh
 ]
 
 [tool.pylint."messages control"]
@@ -73,7 +74,7 @@ override-dependencies = [
 # For Docker builds with token: GH_TOKEN=<token> uv pip install -e .
 # uv will fall back to git credential helper if ${GH_TOKEN} is empty
 paladin = { git = "https://github.com/kmboehm/paladin.git", rev = "main" }
-mussel = { git = "https://github.com/pathology-data-mining/Mussel.git", rev = "v1.3.2" }
+mussel-pathology = { git = "https://github.com/pathology-data-mining/Mussel.git", rev = "v1.6.0" }
 
 [tool.black]
 target-version = ["py310", "py311"]
