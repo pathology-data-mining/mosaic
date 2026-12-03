@@ -887,10 +887,25 @@ def analyze_slides(
         paladin_output_path = user_dir / f"paladin_results-{timestamp}.csv"
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)
+
+        # Models that failed have no probability: keep them out of the table
+        # (blank in the CSV) and say so, rather than letting them vanish.
+        failed = combined_paladin_results["Prob. Present"].isna()
+        failure_notes = []
+        if failed.any():
+            names = ", ".join(combined_paladin_results.loc[failed, "Biomarker"])
+            failure_notes.append(
+                f"> ⚠️ **{int(failed.sum())} biomarker model(s) failed to run** "
+                f"and are not shown (blank in the CSV): {names}. Please re-run "
+                "the analysis; if it persists, report it."
+            )
+            logger.warning(f"Paladin models failed: {names}")
+
         paladin_note_update = gr.update(
             value="\n\n".join(
                 [
                     PALADIN_NOTE,
+                    *failure_notes,
                     *msi_notes,
                     f"<small>Run info: {format_provenance(run_provenance)}</small>",
                 ]
@@ -900,6 +915,7 @@ def analyze_slides(
         # The CSV keeps full subtype names; the table shows the OncoTree code
         # (the full name is in the Aeon table) so rows stay one line high.
         combined_paladin_results["Cancer Subtype"] = subtype_codes.values
+        combined_paladin_results = combined_paladin_results[~failed.values]
 
     progress(1.0, desc="All done!")
 

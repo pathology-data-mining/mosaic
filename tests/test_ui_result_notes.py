@@ -120,3 +120,29 @@ def test_paladin_table_shows_code_but_csv_keeps_full_name(
     csv_path = final[PALADIN_DL].value
     csv_df = pd.read_csv(csv_path["path"] if isinstance(csv_path, dict) else csv_path)
     assert "(LUAD)" in csv_df["Cancer Subtype"][0]
+
+
+def test_failed_biomarkers_hidden_from_table_but_reported(
+    maps, sample_files_single, temp_output_dir
+):
+    paladin = _paladin(
+        [
+            ["LUAD", "EGFR", 0.3, "Pan-cancer (ATS)"],
+            ["LUAD", "KRAS", float("nan"), "Pan-cancer (ATS)"],
+        ]
+    )
+    aeon = pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.9]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        temp_output_dir,
+    )
+    table = final[PALADIN_TABLE]
+    df = table["value"] if isinstance(table, dict) else table
+    assert list(df["Biomarker"]) == ["EGFR"]
+    note = final[PALADIN_NOTE]["value"]
+    assert "failed to run" in note and "KRAS" in note
+    csv_path = final[PALADIN_DL].value
+    csv_df = pd.read_csv(csv_path["path"] if isinstance(csv_path, dict) else csv_path)
+    assert set(csv_df["Biomarker"]) == {"EGFR", "KRAS"}

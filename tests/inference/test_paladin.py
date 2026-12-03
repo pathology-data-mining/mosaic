@@ -345,3 +345,49 @@ class TestPaladinWeightsProvenance:
     def test_subtype_mode_rows_labelled_subtype(self, model_map_csv):
         df = self._run(model_map_csv, "subtype")
         assert set(df["Weights"]) == {"Subtype-specific"}
+
+
+class TestPaladinFailuresAreVisible:
+    """A biomarker model that fails must leave a row with a missing
+    probability, not silently disappear from the results."""
+
+    @pytest.fixture
+    def model_map_csv(self, tmp_path):
+        with (tmp_path / "paladin_model_map.csv").open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [
+                    ["cancer_subtype", "target_name", "model_path"],
+                    ["LUAD", "EGFR", "data/paladin/egfr.pkl"],
+                    ["LUAD", "KRAS", "data/paladin/kras.pkl"],
+                ]
+            )
+        return str(tmp_path / "paladin_model_map.csv")
+
+    def test_failed_model_kept_as_nan_row(self, model_map_csv):
+        from unittest.mock import MagicMock, patch
+
+        from mosaic.inference.paladin import run_with_models
+
+        def fake_run(device, dataset, model, num_workers, batch_size):
+            if model == "kras-model":
+                raise RuntimeError("CUDA out of memory")
+            return 0.4
+
+        def fake_load(cache, path):
+            return "kras-model" if "kras" in str(path) else "egfr-model"
+
+        with (
+            patch("mosaic.model_manager.load_paladin_model_for_inference", fake_load),
+            patch("mosaic.inference.paladin.run_model_with_preloaded", fake_run),
+        ):
+            df = run_with_models(
+                features=np.random.rand(10, 768).astype(np.float32),
+                cancer_subtype_codes=["LUAD"],
+                model_cache=MagicMock(aggressive_memory_mgmt=False, device="cpu"),
+                model_map_path=model_map_csv,
+                num_workers=0,
+            )
+        rows = dict(zip(df["Biomarker"], df["Prob. Present"]))
+        assert set(rows) == {"EGFR", "KRAS"}
+        assert rows["EGFR"] == 0.4
+        assert np.isnan(rows["KRAS"])

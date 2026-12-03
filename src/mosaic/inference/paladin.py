@@ -301,6 +301,10 @@ def run(
             logger.error(
                 f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
             )
+            # Keep a row with a missing probability so the failure is visible
+            results.append(
+                (cancer_subtype, target, float("nan"), weights_label(model_path))
+            )
 
     elif model_map_path:
         model_map = load_model_map(model_map_path, weights=paladin_weights)
@@ -345,6 +349,15 @@ def run(
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target MSI_TYPE\n{exc}"
                     )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            float("nan"),
+                            weights_label(model_map[cancer_subtype]["MSI_TYPE"]),
+                        )
+                    )
 
             for target, model in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above
@@ -361,6 +374,10 @@ def run(
                 except Exception as exc:
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
+                    )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (cancer_subtype, target, float("nan"), weights_label(model))
                     )
     df = pd.DataFrame(results, columns=RESULT_COLUMNS)
 
@@ -475,6 +492,15 @@ def run_with_models(
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target MSI_TYPE\n{exc}"
                     )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            float("nan"),
+                            weights_label(model_path),
+                        )
+                    )
 
             for target, model_path_str in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above
@@ -503,6 +529,15 @@ def run_with_models(
                 except Exception as exc:
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
+                    )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            target,
+                            float("nan"),
+                            weights_label(model_path),
+                        )
                     )
 
     df = pd.DataFrame(results, columns=RESULT_COLUMNS)

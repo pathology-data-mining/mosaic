@@ -51,6 +51,18 @@ def _run_inputs(args: Namespace) -> dict:
     return {k: getattr(args, k, None) for k in keys}
 
 
+def _warn_failed_biomarkers(paladin_results: pd.DataFrame, sample: str = "") -> None:
+    """Failed Paladin models are kept as rows with a blank probability."""
+    failed = paladin_results["Prob. Present"].isna()
+    if failed.any():
+        names = ", ".join(paladin_results.loc[failed, "Biomarker"])
+        where = f" for {sample}" if sample else ""
+        logger.warning(
+            f"{int(failed.sum())} Paladin biomarker model(s) failed{where} "
+            f"(blank probability in the CSV): {names}"
+        )
+
+
 def _cancer_subtype_requires_aeon(cancer_subtype: str | None) -> bool:
     return cancer_subtype in ["Unknown", None, ""]
 
@@ -142,6 +154,7 @@ def run_single_slide(
         paladin_output_path = output_dir / f"{slide_name}_paladin_results.csv"
         paladin_results.to_csv(paladin_output_path, index=False)
         logger.info(f"Saved Paladin results to {paladin_output_path}")
+        _warn_failed_biomarkers(paladin_results)
 
 
 def run_batch(
@@ -394,6 +407,7 @@ def _save_batch_outputs(
             paladin_output_path = output_dir / f"{sid}_paladin_results.csv"
             sample_paladin.to_csv(paladin_output_path, index=False)
             logger.info(f"Saved Paladin results to {paladin_output_path}")
+            _warn_failed_biomarkers(sample_paladin, sid)
 
     if all_aeon_results:
         combined_aeon_results = pd.concat([df for _, df in all_aeon_results], axis=1)
