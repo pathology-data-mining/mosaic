@@ -53,6 +53,10 @@ ENV OMP_NUM_THREADS=4
 # (common in OpenShift/Kubernetes environments)
 ENV TORCHINDUCTOR_CACHE_DIR=/tmp/torchinductor_cache
 
+# Run the web UI under a supervisor that restarts it after a fatal CUDA error
+# or a wedged analysis (see src/mosaic/health.py). CLI runs are unaffected.
+ENV MOSAIC_SUPERVISE=1
+
 EXPOSE 7860
 
 # Use mosaic CLI command which runs gradio_app:main (skips runtime pip install)

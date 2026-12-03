@@ -117,7 +117,9 @@ def is_report_empty(
     return not (has_sessions or has_usage or has_resources or has_failures)
 
 
-def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: bool = False) -> str:
+def generate_text_report(
+    telemetry_dir: Path, date: Optional[str] = None, long: bool = False
+) -> str:
     """Generate plain text report.
 
     Args:
@@ -214,15 +216,21 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
 
         # Cache hit tracking
         total_cached_slides = sum(
-            c.get("cached_slide_count", 0) for c in completes if c.get("cached_slide_count")
+            c.get("cached_slide_count", 0)
+            for c in completes
+            if c.get("cached_slide_count")
         )
         fully_cached_analyses = [
-            c for c in completes
-            if c.get("cached_slide_count") and c.get("cached_slide_count") == c.get("slide_count", 0)
+            c
+            for c in completes
+            if c.get("cached_slide_count")
+            and c.get("cached_slide_count") == c.get("slide_count", 0)
         ]
         fresh_analyses = [
-            c for c in completes
-            if not c.get("cached_slide_count") or c.get("cached_slide_count") < c.get("slide_count", 0)
+            c
+            for c in completes
+            if not c.get("cached_slide_count")
+            or c.get("cached_slide_count") < c.get("slide_count", 0)
         ]
 
         # Calculate average duration (excluding fully cached analyses)
@@ -238,7 +246,9 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
         lines.append(f"Total slides processed: {total_slides}")
         if total_cached_slides > 0:
             lines.append(f"Cached slides: {total_cached_slides}")
-            cache_rate = (total_cached_slides / total_slides * 100) if total_slides > 0 else 0
+            cache_rate = (
+                (total_cached_slides / total_slides * 100) if total_slides > 0 else 0
+            )
             lines.append(f"Cache hit rate: {cache_rate:.1f}%")
         lines.append(f"Unique sessions: {unique_sessions}")
         if avg_duration > 0:
@@ -349,25 +359,27 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
         lines.append("=== DETAILED SESSION BREAKDOWN ===")
         shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
         heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-        
+
         # Group heartbeats by app_start_time for running sessions
         all_sessions = []
-        
+
         if shutdowns:
             all_sessions.extend(shutdowns)
-        
+
         if heartbeats:
             sessions_by_start = {}
             for hb in heartbeats:
                 start_time = hb.get("app_start_time")
                 if start_time:
-                    if start_time not in sessions_by_start or hb.get("uptime_sec", 0) > sessions_by_start[start_time].get("uptime_sec", 0):
+                    if start_time not in sessions_by_start or hb.get(
+                        "uptime_sec", 0
+                    ) > sessions_by_start[start_time].get("uptime_sec", 0):
                         sessions_by_start[start_time] = hb
             all_sessions.extend(sessions_by_start.values())
-        
+
         # Sort by timestamp
         all_sessions.sort(key=lambda x: x.get("timestamp", x.get("app_start_time", "")))
-        
+
         for i, session in enumerate(all_sessions, 1):
             is_running = session.get("event_type") == "heartbeat"
             uptime_sec = session.get("uptime_sec", 0)
@@ -379,36 +391,40 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             hourly_rate = session.get("hourly_rate") or DEFAULT_HOURLY_RATE
             cost = uptime_hrs * hourly_rate
             utilization = (analysis_hrs / uptime_hrs * 100) if uptime_hrs > 0 else 0
-            
-            start_time = session.get("app_start_time", session.get("timestamp", "Unknown"))
+
+            start_time = session.get(
+                "app_start_time", session.get("timestamp", "Unknown")
+            )
             status = "Running" if is_running else "Completed"
-            
+
             lines.append(f"\nSession {i} [{status}]:")
             lines.append(f"  Start time: {start_time}")
             lines.append(f"  Uptime: {uptime_hrs:.2f} hrs ({uptime_sec} sec)")
-            lines.append(f"  Active analysis: {analysis_hrs:.2f} hrs ({utilization:.1f}%)")
+            lines.append(
+                f"  Active analysis: {analysis_hrs:.2f} hrs ({utilization:.1f}%)"
+            )
             lines.append(f"  Idle time: {idle_hrs:.2f} hrs ({100-utilization:.1f}%)")
             lines.append(f"  Analyses completed: {analysis_count}")
             lines.append(f"  Cost: ${cost:.2f} (@ ${hourly_rate}/hr)")
             if analysis_count > 0:
                 lines.append(f"  Cost per analysis: ${cost / analysis_count:.2f}")
         lines.append("")
-    
+
     # Long format: detailed analysis breakdown
     if long and usage:
         starts = [u for u in usage if u.get("event_type") == "analysis_start"]
         completes = [u for u in usage if u.get("event_type") == "analysis_complete"]
-        
+
         # Create a map of completes by timestamp proximity to starts
         lines.append("=== DETAILED ANALYSIS BREAKDOWN ===")
-        
+
         # Sort starts by timestamp
         starts_sorted = sorted(starts, key=lambda x: x.get("timestamp", ""))
         completes_sorted = sorted(completes, key=lambda x: x.get("timestamp", ""))
-        
+
         # Track which completes we've already matched
         used_completes = set()
-        
+
         for i, start in enumerate(starts_sorted, 1):
             timestamp = start.get("timestamp", "Unknown")
             session_hash = start.get("session_hash", "Unknown")
@@ -416,7 +432,7 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             site_type = start.get("site_type", "Unknown")
             seg_config = start.get("seg_config", "Unknown")
             hf_username = start.get("hf_username") or "Anonymous"
-            
+
             # Try to find corresponding complete event (first unused one after this start)
             complete = None
             for j, c in enumerate(completes_sorted):
@@ -424,7 +440,7 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
                     complete = c
                     used_completes.add(j)
                     break
-            
+
             lines.append(f"\nAnalysis {i}:")
             lines.append(f"  Timestamp: {timestamp}")
             lines.append(f"  User: {hf_username}")
@@ -432,29 +448,31 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             lines.append(f"  Slides: {slide_count}")
             lines.append(f"  Site type: {site_type}")
             lines.append(f"  Segmentation: {seg_config}")
-            
+
             if complete:
                 success = complete.get("success", False)
                 duration = complete.get("duration_sec", 0)
                 cached_count = complete.get("cached_slide_count")
                 status = "Success" if success else "Failed"
-                
+
                 lines.append(f"  Status: {status}")
                 lines.append(f"  Duration: {duration:.1f}s")
                 if cached_count and cached_count > 0:
                     lines.append(f"  Cached slides: {cached_count}/{slide_count}")
             else:
                 lines.append(f"  Status: No completion event found")
-        
+
         lines.append("")
-    
+
     # Long format: detailed failure breakdown
     if long and failures:
         lines.append("=== DETAILED FAILURE BREAKDOWN ===")
-        
+
         # Sort failures by timestamp (newest first)
-        failures_sorted = sorted(failures, key=lambda x: x.get("timestamp", ""), reverse=True)
-        
+        failures_sorted = sorted(
+            failures, key=lambda x: x.get("timestamp", ""), reverse=True
+        )
+
         for i, failure in enumerate(failures_sorted, 1):
             timestamp = failure.get("timestamp", "Unknown")
             error_type = failure.get("error_type", "Unknown")
@@ -464,22 +482,24 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             hf_username = failure.get("hf_username", "Anonymous")
             slide_path = failure.get("slide_path", "N/A")
             stack_trace = failure.get("stack_trace", "")
-            
+
             lines.append(f"\nFailure {i}:")
             lines.append(f"  Timestamp: {timestamp}")
             lines.append(f"  User: {hf_username}")
-            lines.append(f"  Session: {session_hash[:16] if len(session_hash) > 16 else session_hash}...")
+            lines.append(
+                f"  Session: {session_hash[:16] if len(session_hash) > 16 else session_hash}..."
+            )
             lines.append(f"  Error type: {error_type}")
             lines.append(f"  Stage: {error_stage}")
             lines.append(f"  Slide: {slide_path}")
             lines.append(f"  Message: {error_message}")
-            
+
             if stack_trace:
                 lines.append(f"  Stack trace:")
                 # Indent stack trace
                 for line in stack_trace.split("\n")[:20]:  # Limit to 20 lines
                     lines.append(f"    {line}")
-        
+
         lines.append("")
 
     lines.append("=" * 60)
@@ -487,7 +507,9 @@ def generate_text_report(telemetry_dir: Path, date: Optional[str] = None, long: 
     return "\n".join(lines)
 
 
-def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: bool = False) -> str:
+def generate_html_report(
+    telemetry_dir: Path, date: Optional[str] = None, long: bool = False
+) -> str:
     """Generate HTML report.
 
     Args:
@@ -597,7 +619,9 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
 
         # Cache hit tracking
         total_cached_slides = sum(
-            c.get("cached_slide_count", 0) for c in completes if c.get("cached_slide_count")
+            c.get("cached_slide_count", 0)
+            for c in completes
+            if c.get("cached_slide_count")
         )
 
         html.append("<h2>Usage Summary</h2>")
@@ -612,10 +636,10 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             html.append(
                 f"<tr><td>Cached slides</td><td>{total_cached_slides}</td></tr>"
             )
-            cache_rate = (total_cached_slides / total_slides * 100) if total_slides > 0 else 0
-            html.append(
-                f"<tr><td>Cache hit rate</td><td>{cache_rate:.1f}%</td></tr>"
+            cache_rate = (
+                (total_cached_slides / total_slides * 100) if total_slides > 0 else 0
             )
+            html.append(f"<tr><td>Cache hit rate</td><td>{cache_rate:.1f}%</td></tr>")
         html.append(f"<tr><td>Unique sessions</td><td>{unique_sessions}</td></tr>")
         html.append("</table>")
 
@@ -682,25 +706,29 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
         html.append("<h2>Detailed Session Breakdown</h2>")
         shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
         heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-        
+
         all_sessions = []
         if shutdowns:
             all_sessions.extend(shutdowns)
-        
+
         if heartbeats:
             sessions_by_start = {}
             for hb in heartbeats:
                 start_time = hb.get("app_start_time")
                 if start_time:
-                    if start_time not in sessions_by_start or hb.get("uptime_sec", 0) > sessions_by_start[start_time].get("uptime_sec", 0):
+                    if start_time not in sessions_by_start or hb.get(
+                        "uptime_sec", 0
+                    ) > sessions_by_start[start_time].get("uptime_sec", 0):
                         sessions_by_start[start_time] = hb
             all_sessions.extend(sessions_by_start.values())
-        
+
         all_sessions.sort(key=lambda x: x.get("timestamp", x.get("app_start_time", "")))
-        
+
         html.append("<table>")
-        html.append("<tr><th>#</th><th>Status</th><th>Start Time</th><th>Uptime</th><th>Active</th><th>Utilization</th><th>Analyses</th><th>Cost</th></tr>")
-        
+        html.append(
+            "<tr><th>#</th><th>Status</th><th>Start Time</th><th>Uptime</th><th>Active</th><th>Utilization</th><th>Analyses</th><th>Cost</th></tr>"
+        )
+
         for i, session in enumerate(all_sessions, 1):
             is_running = session.get("event_type") == "heartbeat"
             uptime_sec = session.get("uptime_sec", 0)
@@ -711,11 +739,13 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             hourly_rate = session.get("hourly_rate") or DEFAULT_HOURLY_RATE
             cost = uptime_hrs * hourly_rate
             utilization = (analysis_hrs / uptime_hrs * 100) if uptime_hrs > 0 else 0
-            
-            start_time = session.get("app_start_time", session.get("timestamp", "Unknown"))
+
+            start_time = session.get(
+                "app_start_time", session.get("timestamp", "Unknown")
+            )
             status = "Running" if is_running else "Completed"
             status_class = "success" if not is_running else ""
-            
+
             html.append(f"<tr>")
             html.append(f"<td>{i}</td>")
             html.append(f"<td class='{status_class}'>{status}</td>")
@@ -726,32 +756,34 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             html.append(f"<td>{analysis_count}</td>")
             html.append(f"<td class='cost'>${cost:.2f}</td>")
             html.append(f"</tr>")
-        
+
         html.append("</table>")
-    
+
     # Long format: detailed analysis breakdown
     if long and usage:
         starts = [u for u in usage if u.get("event_type") == "analysis_start"]
         completes = [u for u in usage if u.get("event_type") == "analysis_complete"]
-        
+
         if starts:
             html.append("<h2>Detailed Analysis Breakdown</h2>")
             starts_sorted = sorted(starts, key=lambda x: x.get("timestamp", ""))
             completes_sorted = sorted(completes, key=lambda x: x.get("timestamp", ""))
-            
+
             html.append("<table>")
-            html.append("<tr><th>#</th><th>Timestamp</th><th>User</th><th>Session</th><th>Slides</th><th>Site Type</th><th>Status</th><th>Duration</th><th>Cached</th></tr>")
-            
+            html.append(
+                "<tr><th>#</th><th>Timestamp</th><th>User</th><th>Session</th><th>Slides</th><th>Site Type</th><th>Status</th><th>Duration</th><th>Cached</th></tr>"
+            )
+
             # Track which completes we've already matched
             used_completes = set()
-            
+
             for i, start in enumerate(starts_sorted, 1):
                 timestamp = start.get("timestamp", "Unknown")
                 session_hash = start.get("session_hash", "Unknown")
                 slide_count = start.get("slide_count", 0)
                 site_type = start.get("site_type", "Unknown")
                 hf_username = start.get("hf_username") or "Anonymous"
-                
+
                 # Try to find corresponding complete event (first unused one after this start)
                 complete = None
                 for j, c in enumerate(completes_sorted):
@@ -759,12 +791,12 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
                         complete = c
                         used_completes.add(j)
                         break
-                
+
                 status = "N/A"
                 duration = "N/A"
                 cached_info = "N/A"
                 status_class = ""
-                
+
                 if complete:
                     success = complete.get("success", False)
                     duration_sec = complete.get("duration_sec", 0)
@@ -774,7 +806,7 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
                     duration = f"{duration_sec:.1f}s"
                     if cached_count and cached_count > 0:
                         cached_info = f"{cached_count}/{slide_count}"
-                
+
                 html.append(f"<tr>")
                 html.append(f"<td>{i}</td>")
                 html.append(f"<td>{timestamp}</td>")
@@ -786,30 +818,34 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
                 html.append(f"<td>{duration}</td>")
                 html.append(f"<td>{cached_info}</td>")
                 html.append(f"</tr>")
-            
+
             html.append("</table>")
-    
+
     # Long format: detailed failure breakdown
     if long and failures:
         html.append("<h2>Detailed Failure Breakdown</h2>")
-        failures_sorted = sorted(failures, key=lambda x: x.get("timestamp", ""), reverse=True)
-        
+        failures_sorted = sorted(
+            failures, key=lambda x: x.get("timestamp", ""), reverse=True
+        )
+
         html.append("<table>")
-        html.append("<tr><th>#</th><th>Timestamp</th><th>User</th><th>Error Type</th><th>Stage</th><th>Message</th></tr>")
-        
+        html.append(
+            "<tr><th>#</th><th>Timestamp</th><th>User</th><th>Error Type</th><th>Stage</th><th>Message</th></tr>"
+        )
+
         for i, failure in enumerate(failures_sorted, 1):
             timestamp = failure.get("timestamp", "Unknown")
             error_type = failure.get("error_type", "Unknown")
             error_message = failure.get("error_message", "No message")
             error_stage = failure.get("error_stage", "Unknown")
             hf_username = failure.get("hf_username", "Anonymous")
-            
+
             # Truncate long messages for table
             if len(error_message) > 100:
                 error_message_display = error_message[:97] + "..."
             else:
                 error_message_display = error_message
-            
+
             html.append(f"<tr>")
             html.append(f"<td>{i}</td>")
             html.append(f"<td>{timestamp}</td>")
@@ -818,7 +854,7 @@ def generate_html_report(telemetry_dir: Path, date: Optional[str] = None, long: 
             html.append(f"<td>{error_stage}</td>")
             html.append(f"<td title='{error_message}'>{error_message_display}</td>")
             html.append(f"</tr>")
-        
+
         html.append("</table>")
 
     html.append("</body></html>")

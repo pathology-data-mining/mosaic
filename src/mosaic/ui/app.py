@@ -13,6 +13,7 @@ maps) lives in ``mosaic.ui.pipeline`` and is re-exported here for backward
 compatibility.
 """
 
+import contextlib
 import os
 import tempfile
 import threading
@@ -33,6 +34,8 @@ from mosaic.ui.utils import (
     SEX_OPTIONS,
     SETTINGS_COLUMNS,
 )
+from mosaic import health
+from mosaic.gpu_queue import gpu_queue
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
 from mosaic.slide_validation import slide_read_error
@@ -61,6 +64,33 @@ from mosaic.ui.pipeline import (  # noqa: F401
 )
 
 current_dir = Path(__file__).parent.parent
+
+
+async def _healthz(_request):
+    """Liveness for monitors: 503 once the app is in an unrecoverable state."""
+    from starlette.responses import JSONResponse
+
+    body, status = health.health_report(gpu_queue.status())
+    return JSONResponse(body, status_code=status)
+
+
+@contextlib.asynccontextmanager
+async def _app_lifespan(app):
+    """Mount /healthz (and OAuth routes on HF Spaces) on the final app.
+
+    Gradio's launch() recreates the app, but the lifespan handler receives the
+    final App instance, so routes added here survive.
+    """
+    from starlette.routing import Route
+
+    app.routes[:0] = [Route("/healthz", _healthz, methods=["GET"])]
+    if IS_HF_SPACES:
+        from mosaic.ui.oauth import create_oauth_lifespan
+
+        async with create_oauth_lifespan(app):
+            yield
+    else:
+        yield
 
 
 def launch_gradio(server_name, server_port, share):
@@ -1238,6 +1268,11 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 clear_button,
             ],
             queue=True,
+            # More than the GPU slots: cached results return without waiting,
+            # and runs needing the GPU wait in gpu_queue, which reports their
+            # position (Gradio's own queue gives no estimate).
+            concurrency_limit=gpu_queue.slots + gpu_queue.max_waiting,
+            concurrency_id="analyze",
             show_progress_on=paladin_output_table,
         )
         settings_input.change(
@@ -1523,6 +1558,8 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 reap_ephemeral()  # stale per-session result folders
             except Exception as e:  # pylint: disable=broad-except
                 logger.warning(f"Session cleanup failed: {e}")
+            # Restart (when supervised) if an analysis is stuck on the GPU.
+            health.check_wedged(gpu_queue.status())
             # Upload telemetry on each heartbeat to avoid data loss when HF Spaces goes to sleep
             # (atexit handlers may not run when the container is frozen/killed)
             tracker.upload_to_hf()
@@ -1533,11 +1570,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
     # On HF Spaces, mount custom OAuth routes via the lifespan protocol.
     # Gradio's launch() recreates the app, but the lifespan handler receives
     # the final App instance, so routes added there survive.
-    launch_kwargs = {}
-    if IS_HF_SPACES:
-        from mosaic.ui.oauth import create_oauth_lifespan
-
-        launch_kwargs["app_kwargs"] = {"lifespan": create_oauth_lifespan}
+    launch_kwargs = {"app_kwargs": {"lifespan": _app_lifespan}}
 
     demo.launch(
         server_name=server_name,

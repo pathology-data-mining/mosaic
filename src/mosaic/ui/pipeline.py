@@ -40,6 +40,8 @@ from mosaic.data_directory import get_tcga_cache_directory
 from mosaic.build_info import format_provenance, get_provenance
 from mosaic.slide_validation import slide_read_error
 from mosaic.maintenance import touch_dirs
+from mosaic import health
+from mosaic.gpu_queue import GpuBusyError, format_wait, gpu_queue
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
 
 
@@ -415,6 +417,25 @@ def analyze_slides(
         logger.info("T4: Reusing pre-loaded models from global cache")
         model_cache = _global_model_cache
 
+    # Cached results need no GPU, so a run only queues for a GPU slot when it
+    # first has to compute something; cached-only runs never wait.
+    gpu_ticket = None
+    told_waiting = False
+
+    def _wait_progress(ahead, eta_sec):
+        nonlocal told_waiting
+        message = format_wait(ahead, eta_sec)
+        if not told_waiting:
+            told_waiting = True
+            gr.Info(message)
+        progress(0.0, desc=message)
+
+    def _take_gpu_slot():
+        try:
+            return gpu_queue.acquire(on_wait=_wait_progress)
+        except GpuBusyError as e:
+            raise gr.Error(str(e)) from e
+
     try:
         # ---------------------------------------------------------------
         # Process samples. For single-slide samples (the common case) the
@@ -441,6 +462,8 @@ def analyze_slides(
                     self.label = _truncate_name(label)
 
                 def __call__(self, current_progress=None, desc=None):
+                    if gpu_ticket is not None:
+                        gpu_queue.touch(gpu_ticket)  # for the wedge watchdog
                     prefix = f"Sample {self.s_idx + 1}/{self.total}: {self.label}"
                     full_desc = f"{prefix} - {desc}" if desc else prefix
                     if current_progress is not None:
@@ -514,6 +537,8 @@ def analyze_slides(
                     or aeon_results is None
                     or paladin_results is None
                 ):
+                    if gpu_ticket is None:
+                        gpu_ticket = _take_gpu_slot()
                     if model_cache is None:
                         if IS_T4_GPU:
                             progress(
@@ -625,7 +650,9 @@ def analyze_slides(
 
                 # Collect results
                 if slide_mask is not None:
-                    mask_filename = f"{Path(slide_name).stem}_mask.png"
+                    mask_filename = (
+                        f"{Path(slide_name).stem}_{analysis_id[:8]}_mask.png"
+                    )
                     saved = _save_mask_as_png(slide_mask, mask_filename)
                     all_slide_masks.append(
                         (saved if saved is not None else slide_mask, slide_name)
@@ -649,6 +676,8 @@ def analyze_slides(
                 )
 
                 # Ensure models are loaded
+                if gpu_ticket is None:
+                    gpu_ticket = _take_gpu_slot()
                 if model_cache is None:
                     progress(0.0, desc="Loading models for multi-slide sample")
                     model_cache = load_all_models(
@@ -699,7 +728,9 @@ def analyze_slides(
                     per_slide_coords.append(coords)
                     per_sample_ids.append(sample_id)
                     if slide_mask is not None:
-                        mask_filename = f"{Path(slide_name).stem}_mask.png"
+                        mask_filename = (
+                            f"{Path(slide_name).stem}_{analysis_id[:8]}_mask.png"
+                        )
                         saved = _save_mask_as_png(slide_mask, mask_filename)
                         per_slide_masks.append(
                             (saved if saved is not None else slide_mask, slide_name)
@@ -799,6 +830,9 @@ def analyze_slides(
         progress(0.99, desc="Analysis complete, wrapping up results")
 
     except Exception as e:
+        if gpu_ticket is not None:
+            # Free GPU memory after OOM; restart if the CUDA context is broken.
+            health.handle_analysis_error(e)
         tracker.log_failure_event(
             error_type=type(e).__name__,
             error_message=str(e),
@@ -827,14 +861,20 @@ def analyze_slides(
         raise
 
     finally:
-        if model_cache is not None and not IS_T4_GPU:
-            logger.info("Cleaning up model cache after batch")
-            model_cache.cleanup()
-        elif IS_T4_GPU and model_cache is not None:
-            logger.info(
-                "T4: Keeping core models loaded, cleaning up Paladin models only"
-            )
-            model_cache.cleanup_paladin()
+        # Only the run holding the GPU slot may free models; a cached-only run
+        # shares the T4 global cache with whichever run is computing.
+        if gpu_ticket is not None:
+            try:
+                if model_cache is not None and not IS_T4_GPU:
+                    logger.info("Cleaning up model cache after batch")
+                    model_cache.cleanup()
+                elif IS_T4_GPU and model_cache is not None:
+                    logger.info(
+                        "T4: Keeping core models loaded, cleaning up Paladin models only"
+                    )
+                    model_cache.cleanup_paladin()
+            finally:
+                gpu_queue.release(gpu_ticket)
 
     timestamp = pd.Timestamp.now().strftime("%Y%m%d-%H%M%S")
     combined_paladin_results = (
