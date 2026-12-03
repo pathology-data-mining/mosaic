@@ -486,6 +486,7 @@ def analyze_slides(
         finally:
             gpu_queue.release(gpu_ticket)
             gpu_ticket = None
+            health.release_memory()
 
     try:
         # ---------------------------------------------------------------

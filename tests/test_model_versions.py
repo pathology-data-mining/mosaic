@@ -71,3 +71,22 @@ def test_paladin_on_demand_download_passes_revision(tmp_path, monkeypatch):
     # The HF cache root, not the repo folder (which nests a second cache).
     assert Path(dl.call_args.kwargs["cache_dir"]) == hub
     assert dl.call_args.kwargs["filename"] == "paladin_ats/x.pkl"
+
+
+@patch("mosaic.model_download.set_data_directory")
+@patch("mosaic.model_download.snapshot_download", return_value="/cache")
+@patch("mosaic.model_download.hf_hub_download")
+def test_optimus_predownload_fetches_pinned_files_without_building(
+    mock_file, _snapshot, _set_dir
+):
+    """Building the 1.1B-parameter model just to warm the cache held ~9 GB."""
+    from mosaic.model_versions import OPTIMUS_FILES, OPTIMUS_REPO
+
+    with patch("mussel.models.get_model_factory") as factory:
+        model_download.download_core_models()
+    factory.assert_not_called()
+    fetched = {c.kwargs["filename"] for c in mock_file.call_args_list}
+    assert fetched == set(OPTIMUS_FILES)
+    for call in mock_file.call_args_list:
+        assert call.kwargs["repo_id"] == OPTIMUS_REPO
+        assert call.kwargs["revision"] == OPTIMUS_REVISION

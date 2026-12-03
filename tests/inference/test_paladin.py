@@ -505,3 +505,29 @@ def test_stop_request_is_not_recorded_as_a_failed_model(tmp_path):
             model_map_path=str(map_csv),
             num_workers=0,
         )
+
+
+def test_feature_loaders_use_no_worker_processes():
+    """In-memory features: forking workers of the whole app only costs memory."""
+    from unittest.mock import MagicMock, patch
+
+    from mosaic.inference import aeon, paladin
+
+    for module in (aeon, paladin):
+        with patch.object(module, "DataLoader", side_effect=RuntimeError("stop")) as dl:
+            fn = (
+                module.run_with_model
+                if module is aeon
+                else module.run_model_with_preloaded
+            )
+            with pytest.raises(RuntimeError, match="stop"):
+                if module is aeon:
+                    fn(
+                        features=np.zeros((4, 768), np.float32),
+                        model=MagicMock(),
+                        device="cpu",
+                        num_workers=8,
+                    )
+                else:
+                    fn("cpu", MagicMock(), MagicMock(), 8, 4)
+        assert dl.call_args.kwargs["num_workers"] == 0

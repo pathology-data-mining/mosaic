@@ -106,7 +106,13 @@ def run_with_model(
         n_max_tiles=DEFAULT_N_MAX_TILES,
     )
     dataloader = DataLoader(
-        dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        # Features are already in memory: worker processes (forks of the
+        # whole app) only add start-up time and memory. num_workers is kept
+        # in the signature for compatibility but no longer used here.
+        num_workers=0,
     )
 
     results = []

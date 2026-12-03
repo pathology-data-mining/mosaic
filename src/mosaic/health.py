@@ -11,6 +11,7 @@ exits and is restarted; otherwise it keeps running and only reports.
 
 from __future__ import annotations
 
+import gc
 import os
 import threading
 import time
@@ -101,6 +102,22 @@ def check_wedged(gpu_status: dict, wedged_sec: float = WEDGED_SEC) -> bool:
             request_restart(delay_sec=0)
             return True
     return False
+
+
+def release_memory() -> None:
+    """Return freed heap memory to the OS.
+
+    glibc keeps freed memory (e.g. temporary CPU copies of model weights) in
+    the process, where it still counts toward the container's limit;
+    malloc_trim hands it back (~1.7 GB after an analysis in profiling).
+    """
+    gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc (e.g. macOS)
+        pass
 
 
 def _cgroup_memory() -> dict:

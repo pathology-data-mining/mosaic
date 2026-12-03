@@ -89,3 +89,7 @@ def test_container_limit_from_cgroup(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", fake_open)
     mem = health.memory_status()
     assert mem["container_used_gb"] == 8.0 and mem["container_limit_gb"] == 16.0
+
+
+def test_release_memory_is_safe_to_call():
+    health.release_memory()  # gc + malloc_trim; no-op where glibc is absent

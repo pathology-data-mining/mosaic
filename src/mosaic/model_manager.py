@@ -255,6 +255,10 @@ def load_all_models(
         device=device,
     )
 
+    # Loading leaves temporary CPU copies of the weights in glibc's heap.
+    from mosaic.health import release_memory
+
+    release_memory()
     return cache
 
 

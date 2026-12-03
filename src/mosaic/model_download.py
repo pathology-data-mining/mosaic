@@ -6,14 +6,16 @@ global cancer-subtype mappings used by both the CLI and UI.
 
 import pandas as pd
 from pathlib import Path
-from huggingface_hub import snapshot_download
+from huggingface_hub import hf_hub_download, snapshot_download
 from loguru import logger
 
 from mosaic.data_directory import set_data_directory
 from mosaic.model_versions import (
     MODEL_REPO,
     MODEL_REPO_REVISION,
-    OPTIMUS_MODEL_PATH,
+    OPTIMUS_FILES,
+    OPTIMUS_REPO,
+    OPTIMUS_REVISION,
 )
 from mosaic.ui.pipeline import set_cancer_subtype_maps
 from mosaic.ui.utils import get_oncotree_code_name
@@ -98,16 +100,14 @@ def download_core_models():
     set_data_directory(str(cache_dir))
     logger.info(f"Core models downloaded to: {cache_dir}")
 
-    # Download Optimus model
-    logger.info("Downloading Optimus model (~1GB)...")
-    from mussel.models import ModelType, get_model_factory
-
-    optimus_factory = get_model_factory(ModelType.OPTIMUS)
-    _ = optimus_factory.get_model(
-        model_path=OPTIMUS_MODEL_PATH,
-        use_gpu=False,
-        gpu_device_id=None,
-    )
+    # Download Optimus weights into the HF cache, where timm's
+    # "hf-hub:repo@revision" loader finds them. Only the files: building the
+    # model here (as before) held ~9 GB of host RAM just to warm the cache.
+    logger.info("Downloading Optimus model (~4.5GB)...")
+    for filename in OPTIMUS_FILES:
+        hf_hub_download(
+            repo_id=OPTIMUS_REPO, filename=filename, revision=OPTIMUS_REVISION
+        )
     logger.info("✓ Core models downloaded successfully")
 
 
