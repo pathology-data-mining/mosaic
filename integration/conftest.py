@@ -19,6 +19,7 @@ sys.modules["mussel"] = MagicMock()
 sys.modules["mussel.models"] = MagicMock()
 sys.modules["mussel.utils"] = MagicMock()
 sys.modules["mussel.utils.segment"] = MagicMock()
+sys.modules["mussel.utils.feature_extract"] = MagicMock()
 sys.modules["mussel.cli"] = MagicMock()
 sys.modules["mussel.cli.tessellate"] = MagicMock()
 

@@ -54,6 +54,10 @@ jobs:
       run: |
         docker run --rm mosaic-smoke:ci mosaic --help
         docker run --rm mosaic-smoke:ci python -c "import mosaic; print(mosaic.__version__)"
+        # The scientific dependencies must import from the locked install
+        docker run --rm mosaic-smoke:ci python -c "import paladin, mussel, torch, timm, openslide; from mosaic.inference import paladin as p, aeon as a; from mosaic.model_versions import MODEL_REPO_REVISION; print('deps ok', torch.__version__, MODEL_REPO_REVISION[:7])"
+        # The documented Docker wrapper must work against this image
+        HF_TOKEN=unused DOCKER_IMAGE_REPO=mosaic-smoke DOCKER_IMAGE_TAG=ci MOSAIC_DOCKER_SKIP_PULL=1 ./mosaic-docker --help
 
     - name: Cleanup smoke-test build artifacts
       run: |

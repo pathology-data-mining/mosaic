@@ -45,6 +45,12 @@ jobs:
       run: |
         make test-coverage
 
+    - name: Run integration tests (real Gradio server, mocked models)
+      env:
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      run: |
+        make test-integration
+
     - name: Generate coverage badge
       if: matrix.python-version == '3.10'
       run: |

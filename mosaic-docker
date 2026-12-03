@@ -44,9 +44,14 @@ command -v docker >/dev/null 2>&1 || die "Docker is not installed or not in PATH
 mkdir -p "$HF_HOME_HOST"
 mkdir -p "$MPL_CONFIG_DIR"
 
-# Always pull the requested tag so the wrapper does not keep using a stale local image.
-echo "Pulling Docker image: ${DOCKER_IMAGE}" >&2
-docker pull "${DOCKER_IMAGE}" >/dev/null || die "Failed to pull Docker image: ${DOCKER_IMAGE}"
+# Always pull the requested tag so the wrapper does not keep using a stale local
+# image, unless MOSAIC_DOCKER_SKIP_PULL=1 (e.g. testing a locally built image).
+if [[ "${MOSAIC_DOCKER_SKIP_PULL:-0}" == "1" ]]; then
+  echo "Using local Docker image (no pull): ${DOCKER_IMAGE}" >&2
+else
+  echo "Pulling Docker image: ${DOCKER_IMAGE}" >&2
+  docker pull "${DOCKER_IMAGE}" >/dev/null || die "Failed to pull Docker image: ${DOCKER_IMAGE}"
+fi
 
 echo "Using Hugging Face cache: ${HF_HOME_HOST}" >&2
 

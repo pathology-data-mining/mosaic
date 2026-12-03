@@ -1,4 +1,6 @@
-FROM python:3.10-slim AS env-builder
+# Base image pinned by digest (python:3.10-slim as of 2026-10-06) so rebuilds
+# are reproducible; bump deliberately.
+FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d AS env-builder
 
 ARG GIT_SHA=unknown
 ARG IMAGE_TAG=unset
@@ -12,7 +14,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -21,16 +23,17 @@ LABEL org.opencontainers.image.version=$IMAGE_TAG
 
 # Copy project files (including .git for faster HF Spaces dev)
 # CACHE BUST: 2026-02-10 - Added setuptools to fix pkg_resources import
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 COPY .git/ ./.git/
 COPY src/ ./src/
 COPY data/*.csv data/metadata/ ./data/
 
-# Create venv and install all dependencies (all deps are public HTTPS)
-# IMPORTANT: setuptools must be installed for pkg_resources (required by pytorch_lightning)
-RUN uv venv && \
-    echo "Installing dependencies (including setuptools for pkg_resources)..." && \
-    uv pip install -e .
+# Install exactly the versions in uv.lock (all deps are public HTTPS).
+# --frozen fails the build if uv.lock is out of date instead of re-resolving,
+# so the image always matches the lock that was tested.
+# IMPORTANT: setuptools (pinned <70 in pyproject) provides pkg_resources,
+# required by pytorch_lightning.
+RUN uv sync --frozen --no-dev
 
 # Create non-root user for runtime
 RUN useradd -m -u 1000 user && \
