@@ -470,8 +470,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 with gr.Row():
                     settings_input = gr.Dataframe(
                         headers=SETTINGS_COLUMNS,
-                        label="Current Settings (editable for multiple slides)",
+                        label=(
+                            "Per-slide settings: edit a cell to change one slide; "
+                            "changing a dropdown above sets that column for all slides"
+                        ),
                         datatype=["str"] * len(SETTINGS_COLUMNS),
+                        wrap=True,
                         visible=False,
                         interactive=True,
                         static_columns="Slide",
@@ -509,10 +513,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     visible=False,
                     elem_id="aeon-results-table",
                 )
-                aeon_note = gr.Markdown(
-                    "> **Confidence (0–1):** Higher = more likely the correct diagnosis.",
-                    visible=False,
-                )
+                aeon_note = gr.Markdown(_pipeline.AEON_NOTE, visible=False)
                 aeon_download_button = gr.DownloadButton(
                     "Download Aeon Results as CSV",
                     label="Download Aeon Results",
@@ -530,16 +531,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     # Explicit datatype per column is required: without it
                     # Gradio's table freezes the browser after results arrive.
                     datatype=["str", "str", "str", "number", "str"],
-                    column_widths=["17%", "23%", "30%", "12%", "18%"],
+                    column_widths=["24%", "12%", "28%", "16%", "20%"],
+                    max_height=900,
                     wrap=True,
                     elem_id="paladin-results-table",
                 )
-                paladin_note = gr.Markdown(
-                    "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
-                    "Near 1.0 = likely present, near 0.0 = likely absent. "
-                    "**Weights:** which Paladin models produced each prediction.",
-                    visible=False,
-                )
+                paladin_note = gr.Markdown(_pipeline.PALADIN_NOTE, visible=False)
                 paladin_download_button = gr.DownloadButton(
                     "Download Paladin Results as CSV",
                     label="Download Paladin Results",

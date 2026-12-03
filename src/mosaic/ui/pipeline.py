@@ -38,6 +38,13 @@ from mosaic.analysis import (
 )
 from mosaic.data_directory import get_tcga_cache_directory
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
+
+AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
+PALADIN_NOTE = (
+    "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
+    "Near 1.0 = likely present, near 0.0 = likely absent. "
+    "**Weights:** which Paladin models produced each prediction."
+)
 from mosaic.model_manager import load_all_models
 from mosaic.hardware import IS_HF_SPACES, IS_T4_GPU, GPU_TYPE, DEFAULT_NUM_WORKERS
 from mosaic.telemetry import extract_user_info
@@ -814,6 +821,13 @@ def analyze_slides(
     combined_aeon_results = gr.update(visible=False)
     aeon_note_update = gr.update(visible=False)
     aeon_output = gr.DownloadButton(visible=False)
+    if all_subtypes_known:
+        # Say why the Aeon table is missing instead of leaving a silent gap.
+        given = ", ".join(sorted(set(settings_input["Cancer Subtype"].astype(str))))
+        aeon_note_update = gr.update(
+            value=f"> **Aeon not run:** cancer subtype was provided ({given}).",
+            visible=True,
+        )
     if all_aeon_results and not all_subtypes_known:
         combined_aeon_results = pd.concat(all_aeon_results, axis=1)
         combined_aeon_results.reset_index(inplace=True)
@@ -829,16 +843,31 @@ def analyze_slides(
         combined_aeon_results.to_csv(aeon_output_path)
 
         combined_aeon_results = gr.update(value=combined_aeon_results, visible=True)
-        aeon_note_update = gr.update(visible=True)
+        aeon_note_update = gr.update(value=AEON_NOTE, visible=True)
         aeon_output = gr.DownloadButton(value=aeon_output_path, visible=True)
 
     # Convert Oncotree codes to names for display
     paladin_output = gr.DownloadButton(visible=False)
     paladin_note_update = gr.update(visible=False)
     if len(combined_paladin_results) > 0:
+        # MSI-high slides skip their MSS-specific biomarkers by design; say so,
+        # otherwise a lone MSI_TYPE row looks like a failed analysis.
+        msi_notes = []
+        msi_rows = combined_paladin_results[
+            combined_paladin_results["Biomarker"] == "MSI_TYPE"
+        ]
+        for _, msi in msi_rows.iterrows():
+            score = pd.to_numeric(msi["Prob. Present"], errors="coerce")
+            if pd.notna(score) and score >= 0.5:
+                where = msi["Slide"] if "Slide" in msi else msi["Cancer Subtype"]
+                msi_notes.append(
+                    f"> **MSI-high ({score:.2f}) for {where}:** MSS-specific "
+                    "biomarkers were not run."
+                )
+
+        subtype_codes = combined_paladin_results["Cancer Subtype"].copy()
         cancer_subtype_names = [
-            f"{get_oncotree_code_name(code)} ({code})"
-            for code in combined_paladin_results["Cancer Subtype"]
+            f"{get_oncotree_code_name(code)} ({code})" for code in subtype_codes
         ]
         combined_paladin_results["Cancer Subtype"] = cancer_subtype_names
 
@@ -853,7 +882,12 @@ def analyze_slides(
         paladin_output_path = user_dir / f"paladin_results-{timestamp}.csv"
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)
-        paladin_note_update = gr.update(visible=True)
+        paladin_note_update = gr.update(
+            value="\n\n".join([PALADIN_NOTE, *msi_notes]), visible=True
+        )
+        # The CSV keeps full subtype names; the table shows the OncoTree code
+        # (the full name is in the Aeon table) so rows stay one line high.
+        combined_paladin_results["Cancer Subtype"] = subtype_codes.values
 
     progress(1.0, desc="All done!")
 

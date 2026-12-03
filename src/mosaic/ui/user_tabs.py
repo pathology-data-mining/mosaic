@@ -4,6 +4,8 @@ This module provides UI components for browsing and managing user-uploaded
 slides and analysis results in ephemeral storage.
 """
 
+from typing import Optional
+
 import gradio as gr
 import pandas as pd
 from loguru import logger
@@ -128,7 +130,7 @@ def create_my_files_tab(session_id_component=None):
         def load_files(
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Load user's uploaded files."""
             username, is_local = _get_username(request, profile, session_id)
@@ -212,7 +214,7 @@ def create_my_files_tab(session_id_component=None):
             slide_id_or_name,
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Download the original slide file."""
             username, _ = _get_username(request, profile, session_id)
@@ -251,7 +253,7 @@ def create_my_files_tab(session_id_component=None):
             slide_id_or_name,
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Delete a slide and all associated results."""
             username, _ = _get_username(request, profile, session_id)
@@ -399,7 +401,7 @@ def create_my_results_tab(session_id_component=None):
         def load_results(
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Load user's analysis results."""
             username, _ = _get_username(request, profile, session_id)
@@ -450,7 +452,7 @@ def create_my_results_tab(session_id_component=None):
             analysis_id,
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Load and display result details."""
             username, _ = _get_username(request, profile, session_id)
@@ -565,7 +567,7 @@ def create_my_results_tab(session_id_component=None):
             analysis_id,
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Create and download ZIP of result files."""
             username, _ = _get_username(request, profile, session_id)
@@ -597,7 +599,7 @@ def create_my_results_tab(session_id_component=None):
             analysis_id,
             session_id: str = "",
             request: gr.Request = None,
-            profile: gr.OAuthProfile = None,
+            profile: Optional[gr.OAuthProfile] = None,
         ):
             """Delete an analysis result."""
             username, _ = _get_username(request, profile, session_id)

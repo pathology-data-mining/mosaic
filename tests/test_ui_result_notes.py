@@ -1,0 +1,122 @@
+"""Result-panel notes and Paladin table display (UX follow-ups)."""
+
+from unittest.mock import patch
+
+import pandas as pd
+import pytest
+from PIL import Image
+
+from mosaic.ui.app import analyze_slides, set_cancer_subtype_maps
+
+# Positions in analyze_slides' yielded tuple (see app.py analyze_button outputs)
+AEON_TABLE, AEON_NOTE, PALADIN_TABLE, PALADIN_NOTE, PALADIN_DL = 2, 3, 5, 6, 7
+
+
+def _settings(subtype="Unknown"):
+    return pd.DataFrame(
+        {
+            "Slide": ["test_slide_1.svs"],
+            "Site Type": ["Primary"],
+            "Sex": ["Female"],
+            "Tissue Site": ["Unknown"],
+            "Cancer Subtype": [subtype],
+            "Segmentation Config": ["Biopsy"],
+        }
+    )
+
+
+def _final(results, subtype, files, out_dir):
+    with patch("mosaic.ui.pipeline.analyze_slide", return_value=results):
+        with patch("mosaic.ui.app.create_user_directory", return_value=out_dir):
+            gen = analyze_slides(
+                files,
+                _settings(subtype),
+                "Primary",
+                "Female",
+                "Unknown",
+                subtype,
+                "",
+                "Biopsy",
+                out_dir,
+            )
+            return list(gen)[-1]
+
+
+def _paladin(rows):
+    return pd.DataFrame(
+        rows, columns=["Cancer Subtype", "Biomarker", "Prob. Present", "Weights"]
+    )
+
+
+@pytest.fixture
+def maps(mock_cancer_subtype_maps):
+    set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+    return mock_cancer_subtype_maps
+
+
+def test_msi_high_note_explains_missing_mss_biomarkers(
+    maps, sample_files_single, temp_output_dir
+):
+    paladin = _paladin([["COAD", "MSI_TYPE", 0.71, "Pan-cancer (ATS)"]])
+    aeon = pd.DataFrame({"Cancer Subtype": ["COAD"], "Confidence": [0.9]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        temp_output_dir,
+    )
+    note = final[PALADIN_NOTE]["value"]
+    assert "MSI-high" in note and "0.71" in note
+
+
+def test_no_msi_note_when_msi_low(maps, sample_files_single, temp_output_dir):
+    paladin = _paladin(
+        [
+            ["COAD", "MSI_TYPE", 0.2, "Pan-cancer (ATS)"],
+            ["COAD", "KRAS_ONCOGENIC", 0.6, "Pan-cancer (ATS)"],
+        ]
+    )
+    aeon = pd.DataFrame({"Cancer Subtype": ["COAD"], "Confidence": [0.9]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        temp_output_dir,
+    )
+    assert "MSI-high" not in final[PALADIN_NOTE].get("value", "")
+
+
+def test_aeon_skipped_note_when_subtype_given(
+    maps, sample_files_single, temp_output_dir
+):
+    subtype_name = next(k for k in maps[0] if k != "Unknown")
+    paladin = _paladin([["LUAD", "EGFR", 0.3, "Pan-cancer (ATS)"]])
+    aeon = pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [1.0]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        subtype_name,
+        sample_files_single,
+        temp_output_dir,
+    )
+    assert final[AEON_TABLE]["visible"] is False
+    assert final[AEON_NOTE]["visible"] is True
+    assert "Aeon not run" in final[AEON_NOTE]["value"]
+
+
+def test_paladin_table_shows_code_but_csv_keeps_full_name(
+    maps, sample_files_single, temp_output_dir
+):
+    paladin = _paladin([["LUAD", "EGFR", 0.3, "Pan-cancer (ATS)"]])
+    aeon = pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.9]})
+    final = _final(
+        (Image.new("RGB", (10, 10)), aeon, paladin),
+        "Unknown",
+        sample_files_single,
+        temp_output_dir,
+    )
+    table = final[PALADIN_TABLE]
+    df = table["value"] if isinstance(table, dict) else table
+    assert list(df["Cancer Subtype"]) == ["LUAD"]
+    csv_path = final[PALADIN_DL].value
+    csv_df = pd.read_csv(csv_path["path"] if isinstance(csv_path, dict) else csv_path)
+    assert "(LUAD)" in csv_df["Cancer Subtype"][0]
