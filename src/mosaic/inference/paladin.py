@@ -22,7 +22,11 @@ from torch.utils.data import DataLoader
 
 from mosaic.inference.data import SiteType, TileFeatureTensorDataset
 from mosaic.data_directory import PALADIN_ATS_MODEL_MAP
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    PALADIN_WEIGHTS,
+    PALADIN_WEIGHTS_LABELS,
+)
 
 # Constants
 BATCH_SIZE = 8
@@ -82,6 +86,19 @@ def load_model_map(
                 if panel is not None and row["target_name"] in panel:
                     panel[row["target_name"]] = row["model_path"]
     return models
+
+
+RESULT_COLUMNS = ["Cancer Subtype", "Biomarker", "Prob. Present", "Weights"]
+
+
+def weights_label(model_path) -> str:
+    """Display label for the weights a model file belongs to.
+
+    Labelled per model rather than per run: in ATS mode, targets without an
+    ATS model fall back to subtype-specific weights.
+    """
+    is_ats = "paladin_ats" in Path(str(model_path)).parts
+    return PALADIN_WEIGHTS_LABELS["ats" if is_ats else "subtype"]
 
 
 def load_aeon_scores(df: pd.DataFrame) -> dict[str, float]:
@@ -272,7 +289,7 @@ def run(
         cancer_subtype, target = "None", "None"
         try:
             score = run_model(device, dataset, model_path, num_workers, batch_size)
-            results.append((cancer_subtype, target, score))
+            results.append((cancer_subtype, target, score, weights_label(model_path)))
             logger.info(
                 f"cancer_subtype: {cancer_subtype}  target: {target}  score: {score}"
             )
@@ -299,7 +316,14 @@ def run(
                         num_workers,
                         batch_size,
                     )
-                    results.append((cancer_subtype, "MSI_TYPE", msi_score))
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            msi_score,
+                            weights_label(model_map[cancer_subtype]["MSI_TYPE"]),
+                        )
+                    )
                     logger.info(
                         f"cancer_subtype: {cancer_subtype}  target: MSI score: {msi_score}"
                     )
@@ -324,7 +348,9 @@ def run(
                     continue
                 try:
                     score = run_model(device, dataset, model, num_workers, batch_size)
-                    results.append((cancer_subtype, target, score))
+                    results.append(
+                        (cancer_subtype, target, score, weights_label(model))
+                    )
                     logger.info(
                         f"cancer_subtype: {cancer_subtype}  target: {target}  score: {score}"
                     )
@@ -332,7 +358,7 @@ def run(
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
                     )
-    df = pd.DataFrame(results, columns=["Cancer Subtype", "Biomarker", "Prob. Present"])
+    df = pd.DataFrame(results, columns=RESULT_COLUMNS)
 
     return df
 
@@ -420,7 +446,14 @@ def run_with_models(
                         if torch.cuda.is_available():
                             torch.cuda.empty_cache()
 
-                    results.append((cancer_subtype, "MSI_TYPE", msi_score))
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            msi_score,
+                            weights_label(model_path),
+                        )
+                    )
                     logger.info(
                         f"cancer_subtype: {cancer_subtype}  target: MSI score: {msi_score}"
                     )
@@ -457,7 +490,9 @@ def run_with_models(
                         if torch.cuda.is_available():
                             torch.cuda.empty_cache()
 
-                    results.append((cancer_subtype, target, score))
+                    results.append(
+                        (cancer_subtype, target, score, weights_label(model_path))
+                    )
                     logger.info(
                         f"cancer_subtype: {cancer_subtype}  target: {target}  score: {score}"
                     )
@@ -466,7 +501,7 @@ def run_with_models(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
                     )
 
-    df = pd.DataFrame(results, columns=["Cancer Subtype", "Biomarker", "Prob. Present"])
+    df = pd.DataFrame(results, columns=RESULT_COLUMNS)
 
     return df
 

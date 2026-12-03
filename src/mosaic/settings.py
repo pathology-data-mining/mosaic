@@ -29,6 +29,8 @@ SEX_OPTIONS = ["Male", "Female"]
 # "subtype" — the original subtype-specific models.
 PALADIN_WEIGHTS = ("ats", "subtype")
 DEFAULT_PALADIN_WEIGHTS = "ats"
+# Display labels, used for the UI switch and the "Weights" result column.
+PALADIN_WEIGHTS_LABELS = {"ats": "Pan-cancer (ATS)", "subtype": "Subtype-specific"}
 
 SETTINGS_COLUMNS = [
     "Slide",

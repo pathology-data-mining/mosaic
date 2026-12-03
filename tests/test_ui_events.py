@@ -204,6 +204,49 @@ class TestGeneratorBehavior:
         sites = sorted(c.kwargs["tissue_site"] for c in mock_analyze.call_args_list)
         assert sites == ["Liver", "Lung", "Ovary"]
 
+    @patch("mosaic.user_results.save_analysis_results")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_saved_results_record_paladin_weights(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_save,
+        sample_files_single,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """My Results must record which weights produced a result, so two runs
+        of the same slide with different weights can be told apart."""
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_analyze.side_effect = self._fresh_results
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs"],
+                "Site Type": ["Primary"],
+                "Sex": ["Female"],
+                "Tissue Site": ["Unknown"],
+                "Cancer Subtype": ["Unknown"],
+                "Segmentation Config": ["Biopsy"],
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_single,
+                settings_df,
+                "Primary",
+                "Female",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+                paladin_weights="subtype",
+            )
+        )
+        assert mock_save.call_args.kwargs["settings"]["paladin_weights"] == "subtype"
+
     @pytest.mark.parametrize("weights", ["ats", "subtype"])
     @patch("mosaic.ui.pipeline.load_all_models")
     @patch("mosaic.ui.pipeline.analyze_slide")

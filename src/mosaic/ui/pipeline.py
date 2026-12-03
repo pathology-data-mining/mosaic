@@ -561,6 +561,7 @@ def analyze_slides(
                             "sex": row["Sex"],
                             "tissue_site": row.get("Tissue Site", "Unknown"),
                             "cancer_subtype": row["Cancer Subtype"],
+                            "paladin_weights": paladin_weights,
                         }
                         slide_analysis_id = f"{analysis_id}_{idx}"
                         file_slide_id = (

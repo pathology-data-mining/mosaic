@@ -10,6 +10,7 @@ from loguru import logger
 from pathlib import Path
 
 from mosaic.hardware import IS_HF_SPACES
+from mosaic.settings import PALADIN_WEIGHTS_LABELS
 from mosaic.user_storage import (
     list_user_slides,
     get_storage_usage,
@@ -415,7 +416,15 @@ def create_my_results_tab(session_id_component=None):
                 results_data = []
                 for result in results:
                     # Format settings as short string
-                    settings_str = f"{result.settings.get('site_type', 'N/A')} | {result.settings.get('sex', 'N/A')}"
+                    settings = result.settings
+                    parts = [
+                        settings.get("site_type", "N/A"),
+                        settings.get("sex", "N/A"),
+                        settings.get("seg_config"),
+                        # Absent on results saved before the weights switch
+                        PALADIN_WEIGHTS_LABELS.get(settings.get("paladin_weights")),
+                    ]
+                    settings_str = " | ".join(str(p) for p in parts if p)
 
                     results_data.append(
                         [

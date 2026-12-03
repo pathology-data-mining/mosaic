@@ -283,3 +283,65 @@ class TestUsageError:
         message = "Test error message"
         with pytest.raises(UsageError, match=message):
             raise UsageError(message)
+
+
+class TestPaladinWeightsProvenance:
+    """Each Paladin result row records which weights produced it."""
+
+    @pytest.fixture
+    def model_map_csv(self, tmp_path):
+        rows = [
+            ["cancer_subtype", "target_name", "model_path"],
+            ["LUAD", "EGFR", "data/paladin/luad_egfr.pkl"],
+            ["LUAD", "KRAS", "data/paladin_redo/luad_kras.pkl"],
+        ]
+        with (tmp_path / "paladin_model_map.csv").open("w", newline="") as f:
+            csv.writer(f).writerows(rows)
+        with (tmp_path / PALADIN_ATS_MODEL_MAP).open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [
+                    ["cancer_subtype", "target_name", "model_path"],
+                    # Only EGFR has an ATS model; KRAS falls back to subtype weights
+                    ["LUAD", "EGFR", "data/paladin_ats/EGFR__abc.model.pkl"],
+                ]
+            )
+        return str(tmp_path / "paladin_model_map.csv")
+
+    def _run(self, model_map_csv, weights):
+        from unittest.mock import MagicMock, patch
+
+        from mosaic.inference.paladin import run_with_models
+
+        cache = MagicMock(aggressive_memory_mgmt=False, device="cpu")
+        with (
+            patch("mosaic.model_manager.load_paladin_model_for_inference"),
+            patch(
+                "mosaic.inference.paladin.run_model_with_preloaded", return_value=0.5
+            ),
+        ):
+            return run_with_models(
+                features=np.random.rand(10, 768).astype(np.float32),
+                cancer_subtype_codes=["LUAD"],
+                model_cache=cache,
+                model_map_path=model_map_csv,
+                paladin_weights=weights,
+                num_workers=0,
+            )
+
+    def test_ats_rows_labelled_per_model(self, model_map_csv):
+        df = self._run(model_map_csv, "ats")
+        assert list(df.columns) == [
+            "Cancer Subtype",
+            "Biomarker",
+            "Prob. Present",
+            "Weights",
+        ]
+        weights = dict(zip(df["Biomarker"], df["Weights"]))
+        assert weights == {
+            "EGFR": "Pan-cancer (ATS)",
+            "KRAS": "Subtype-specific",  # no ATS model: fallback is visible
+        }
+
+    def test_subtype_mode_rows_labelled_subtype(self, model_map_csv):
+        df = self._run(model_map_csv, "subtype")
+        assert set(df["Weights"]) == {"Subtype-specific"}
