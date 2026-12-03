@@ -439,6 +439,17 @@ This limit (`MOSAIC_USER_STORAGE_QUOTA_GB`) prevents disk exhaustion on shared H
 - Uploaded files must be readable whole-slide images; renamed or truncated files are rejected with an error.
 - Per-session result files and temporary folders are deleted after `MOSAIC_SESSION_TTL_HOURS` hours (default 12; 1 hour when the disk is 90% full). Your stored slides and saved results are not affected.
 
+**Sharing the GPU** (defaults apply on HF Spaces; `0` disables a limit):
+- Analyses that need the GPU run one at a time (T4); cached TCGA results are returned immediately without waiting. While waiting you see how many analyses are ahead and an estimated wait. At most `MOSAIC_MAX_GPU_WAITING` (10) analyses can wait.
+- **Cancel** stops a running analysis and frees the GPU; closing the browser tab does the same.
+- One GPU analysis at a time per signed-in user (anonymous: per browser tab).
+- At most `MOSAIC_MAX_SLIDES_PER_RUN` (10) slides per run.
+- `MOSAIC_MAX_RUN_MINUTES` (90): GPU time per run. Samples not started by then are skipped; finished samples are returned with a note.
+- `MOSAIC_MAX_SAMPLE_MINUTES` (45): an analysis of one sample is stopped after this long.
+- Use the command line or Docker image for larger batches or slides; these limits apply only to the web UI.
+
+**Self-healing:** `GET /healthz` reports `ok` (HTTP 200) or `unhealthy` (503) with the GPU queue state. The app marks itself unhealthy after a fatal CUDA error, or when an analysis makes no progress for `MOSAIC_WEDGED_MINUTES` (60). In the Docker image (`MOSAIC_SUPERVISE=1`) the UI then restarts automatically.
+
 **Typical storage usage:**
 - Small WSI (biopsy): 100-300 MB
 - Medium WSI (tissue section): 500 MB - 1 GB
