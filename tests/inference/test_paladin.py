@@ -391,3 +391,55 @@ class TestPaladinFailuresAreVisible:
         assert set(rows) == {"EGFR", "KRAS"}
         assert rows["EGFR"] == 0.4
         assert np.isnan(rows["KRAS"])
+
+
+class TestMsiGating:
+    """MSI_TYPE runs first; MSI-high (>= 0.5) skips the MSS biomarkers."""
+
+    @pytest.fixture
+    def model_map_csv(self, tmp_path):
+        with (tmp_path / "paladin_model_map.csv").open("w", newline="") as f:
+            csv.writer(f).writerows(
+                [
+                    ["cancer_subtype", "target_name", "model_path"],
+                    ["COAD", "MSI_TYPE", "data/paladin/msi.pkl"],
+                    ["COAD", "KRAS", "data/paladin/kras.pkl"],
+                    ["COAD", "APC", "data/paladin/apc.pkl"],
+                ]
+            )
+        return str(tmp_path / "paladin_model_map.csv")
+
+    def _run(self, model_map_csv, msi_score):
+        from unittest.mock import MagicMock, patch
+
+        from mosaic.inference.paladin import run_with_models
+
+        def fake_run(device, dataset, model, num_workers, batch_size):
+            return msi_score if model == "msi" else 0.3
+
+        def fake_load(cache, path):
+            return Path(path).stem
+
+        with (
+            patch("mosaic.model_manager.load_paladin_model_for_inference", fake_load),
+            patch("mosaic.inference.paladin.run_model_with_preloaded", fake_run),
+        ):
+            return run_with_models(
+                features=np.random.rand(10, 768).astype(np.float32),
+                cancer_subtype_codes=["COAD"],
+                model_cache=MagicMock(aggressive_memory_mgmt=False, device="cpu"),
+                model_map_path=model_map_csv,
+                num_workers=0,
+            )
+
+    def test_msi_high_skips_mss_models(self, model_map_csv):
+        df = self._run(model_map_csv, 0.71)
+        assert list(df["Biomarker"]) == ["MSI_TYPE"]
+
+    def test_msi_low_runs_full_panel(self, model_map_csv):
+        df = self._run(model_map_csv, 0.3)
+        assert list(df["Biomarker"]) == ["MSI_TYPE", "APC", "KRAS"]
+
+    def test_threshold_is_inclusive(self, model_map_csv):
+        df = self._run(model_map_csv, 0.5)
+        assert list(df["Biomarker"]) == ["MSI_TYPE"]
