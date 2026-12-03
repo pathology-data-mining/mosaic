@@ -38,6 +38,7 @@ from mosaic.analysis import (
 )
 from mosaic.data_directory import get_tcga_cache_directory
 from mosaic.build_info import format_provenance, get_provenance
+from mosaic.slide_validation import slide_read_error
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 
 AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
@@ -316,6 +317,13 @@ def analyze_slides(
         settings_input = validated
     if len(slides) != len(settings_input):
         raise gr.Error("Missing settings for uploaded slides")
+
+    # Fail early with a clear message for files that are not readable slides
+    # (the upload widget only checks the extension).
+    for slide in slides:
+        error = slide_read_error(slide.name if hasattr(slide, "name") else slide)
+        if error:
+            raise gr.Error(error)
 
     # Sex is only required when Aeon must infer the cancer subtype.
     aeon_rows = settings_input["Cancer Subtype"].isin(["Unknown", None, ""])

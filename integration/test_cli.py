@@ -55,8 +55,14 @@ def fake_aeon_df() -> pd.DataFrame:
 
 @pytest.fixture()
 def fake_paladin_df() -> pd.DataFrame:
+    # Same columns as mosaic.inference.paladin.RESULT_COLUMNS
     return pd.DataFrame(
-        {"Cancer Subtype": ["LUAD"], "Biomarker": ["TP53"], "Score": [0.85]},
+        {
+            "Cancer Subtype": ["LUAD"],
+            "Biomarker": ["TP53"],
+            "Prob. Present": [0.85],
+            "Weights": ["Pan-cancer (ATS)"],
+        },
     )
 
 

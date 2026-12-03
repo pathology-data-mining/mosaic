@@ -88,4 +88,5 @@ python_functions = ["test_*"]
 addopts = "-v --cov=src/mosaic --cov-report=term-missing"
 markers = [
     "e2e: end-to-end browser tests (require GPU, models, and --e2e flag)",
+    "real_slide_check: run the readable-WSI check instead of the test stub",
 ]

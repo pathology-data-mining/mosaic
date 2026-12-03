@@ -35,6 +35,7 @@ from mosaic.ui.utils import (
 )
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
+from mosaic.slide_validation import slide_read_error
 from mosaic.tcga import (
     download_results_from_hf,
     fetch_slide,
@@ -73,7 +74,9 @@ def launch_gradio(server_name, server_port, share):
     # Start downloading models in background
     _pipeline.start_background_model_download()
 
-    with gr.Blocks(title="Mosaic") as demo:
+    # delete_cache: hourly, drop Gradio's temporary uploads/outputs older than
+    # a day, so a public deployment does not slowly fill its disk.
+    with gr.Blocks(title="Mosaic", delete_cache=(3600, 86400)) as demo:
         user_dir_state = gr.State(None)
         slide_ids_state = gr.State(
             {}
@@ -738,6 +741,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 
                 for file in files:
                     try:
+                        path = file.name if hasattr(file, "name") else str(file)
+                        error = slide_read_error(path)
+                        if error:
+                            # Don't store unreadable files; analysis reports it.
+                            gr.Warning(error)
+                            continue
                         # Save slide to user storage
                         slide_id, _ = save_uploaded_slide(username, file)
 
@@ -1505,9 +1514,15 @@ This tool is for research purposes only and not approved for clinical diagnosis.
     # Start heartbeat thread for telemetry (every 5 minutes)
     # Also uploads telemetry on each heartbeat to ensure data is saved before HF Spaces sleep
     def heartbeat_worker():
+        from mosaic.maintenance import reap_ephemeral
+
         while not _pipeline.is_shutdown_requested():
             time.sleep(tracker.config.heartbeat_interval_sec)
             tracker.log_heartbeat()
+            try:
+                reap_ephemeral()  # stale per-session result folders
+            except Exception as e:  # pylint: disable=broad-except
+                logger.warning(f"Session cleanup failed: {e}")
             # Upload telemetry on each heartbeat to avoid data loss when HF Spaces goes to sleep
             # (atexit handlers may not run when the container is frozen/killed)
             tracker.upload_to_hf()
@@ -1530,5 +1545,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
         server_port=server_port,
         show_error=True,
         favicon_path=current_dir / "favicon.svg",
+        # Reject oversized uploads before they land on disk.
+        max_file_size=os.environ.get("MOSAIC_MAX_UPLOAD_SIZE", "5gb"),
         **launch_kwargs,
     )

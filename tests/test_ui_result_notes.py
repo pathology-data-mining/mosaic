@@ -146,3 +146,20 @@ def test_failed_biomarkers_hidden_from_table_but_reported(
     csv_path = final[PALADIN_DL].value
     csv_df = pd.read_csv(csv_path["path"] if isinstance(csv_path, dict) else csv_path)
     assert set(csv_df["Biomarker"]) == {"EGFR", "KRAS"}
+
+
+@pytest.mark.real_slide_check
+def test_unreadable_slide_rejected_with_clear_error(
+    maps, sample_files_single, temp_output_dir, tmp_path
+):
+    import gradio as gr
+
+    fake = tmp_path / "test_slide_1.svs"
+    fake.write_text("not a slide")
+    sample_files_single[0].name = str(fake)
+    with patch(
+        "mosaic.ui.pipeline.slide_read_error",
+        return_value="test_slide_1.svs is not a readable whole-slide image (x)",
+    ):
+        with pytest.raises(gr.Error, match="not a readable whole-slide image"):
+            _final((None, None, None), "Unknown", sample_files_single, temp_output_dir)

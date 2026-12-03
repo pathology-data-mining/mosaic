@@ -185,6 +185,8 @@ class TestAnalysisPipeline:
             patch("mosaic.ui.pipeline.load_all_models", return_value=MagicMock()),
             patch("mosaic.ui.pipeline.save_analysis_results"),
             patch("mosaic.ui.pipeline.load_analysis_results", return_value=None),
+            # Models are mocked here, so the fake slide is not a real WSI
+            patch("mosaic.ui.pipeline.slide_read_error", return_value=None),
         ):
             client = Client(gradio_server["url"], verbose=False)
 
@@ -306,6 +308,8 @@ class TestE2EAnalysis:
             patch("mosaic.ui.pipeline.load_all_models", return_value=MagicMock()),
             patch("mosaic.ui.pipeline.save_analysis_results"),
             patch("mosaic.ui.pipeline.load_analysis_results", return_value=None),
+            # Models are mocked here, so the fake slide is not a real WSI
+            patch("mosaic.ui.pipeline.slide_read_error", return_value=None),
             patch(
                 "mosaic.ui.pipeline.get_oncotree_code_name",
                 side_effect=lambda code: f"Mock {code}",
