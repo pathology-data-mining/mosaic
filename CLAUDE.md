@@ -128,7 +128,6 @@ mosaic/
 ├── README.md                      # User documentation
 ├── ARCHITECTURE.md                # Code organization guide
 ├── CONTRIBUTING.md                # Developer guide
-└── BATCH_PROCESSING_IMPLEMENTATION.md  # Historical write-up of batch optimization
 ```
 
 ### Source Code Organization
@@ -1134,7 +1133,6 @@ Ensures backward compatibility with original analyze_slide() function.
 | `CONTRIBUTING.md` | Contribution guide | Contributors |
 | `README-docker.md` | Running the Docker image | End users |
 | `MAKEFILE_USAGE.md`, `MAKEFILE_QUICK_REF.md` | Makefile targets | Developers |
-| `BATCH_PROCESSING_IMPLEMENTATION.md` | Batch optimization (historical write-up) | Developers |
 | `CLAUDE.md` (this file) | AI assistant guide | AI assistants |
 
 ### Data Files

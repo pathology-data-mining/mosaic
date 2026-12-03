@@ -14,7 +14,7 @@
 #   - Docker installed and running
 #   - NVIDIA Docker runtime (for GPU support)
 #   - HF_TOKEN environment variable set
-#   - Docker image pulled: docker pull tomp/mosaic-gradio
+#   - Docker image pulled: docker pull mskmind/mosaic
 #
 # Note: When using --slide-csv, the CSV file and all referenced slides should be
 #       in the same directory tree. Slides can be in subdirectories relative to

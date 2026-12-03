@@ -42,3 +42,7 @@ aggregated_auroc*.csv
 # HF Space e2e health-check runs
 hf_e2e_out/
 logs/
+
+# Tesla P40 environment (make install-p40)
+.build/
+mosaic-p40/

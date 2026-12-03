@@ -85,8 +85,8 @@ stalled analysis. `http://localhost:7860/healthz` reports `ok` (HTTP 200) or
 *. You can also start up the docker container using the `run_mosaic_docker.sh` script
 in this repo.  That executes a similar `docker run` command for you, and lets
 you specify the port you want to use to access the app (if 7860 is not available).
-Note that the script currently runs the older `tomp/mosaic-gradio` image (set
-`DOCKER_NAME` in the script to use `mskmind/mosaic`).
+The script runs the `mskmind/mosaic` image (set `DOCKER_NAME` in the script to
+use another one).
 
 To run it, you would just execute
 

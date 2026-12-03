@@ -1,12 +1,13 @@
-.PHONY: help install install-dev test test-coverage test-verbose lint format clean docker-build docker-run docker-run-cli docker-push docker-clean run-ui run-cli test-e2e test-e2e-headed test-e2e-slurm test-e2e-slurm-firefox e2e-hf-space
+.PHONY: help install install-dev install-p40 test test-coverage test-verbose lint format clean docker-build docker-run docker-run-cli docker-push docker-clean run-ui run-cli test-e2e test-e2e-headed test-e2e-slurm test-e2e-slurm-firefox e2e-hf-space
 
 # Default target
 .DEFAULT_GOAL := help
 
 # Variables
-DOCKER_IMAGE_NAME := mskmind/mosaic
-DOCKER_TAG := latest
-DOCKER_REGISTRY := docker.io
+# ?= so these can also be set from the environment
+DOCKER_IMAGE_NAME ?= mskmind/mosaic
+DOCKER_TAG ?= latest
+DOCKER_REGISTRY ?= docker.io
 PYTHON := uv run python
 PYTEST := uv run pytest
 BLACK := uv run black
@@ -15,7 +16,7 @@ PYLINT := uv run pylint
 ##@ General
 
 help: ## Display this help message
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
 ##@ Development Setup
 
@@ -24,6 +25,9 @@ install: ## Install production dependencies using uv
 
 install-dev: ## Install development dependencies using uv
 	uv sync
+
+install-p40: ## Build a dedicated mosaic-p40 environment with source-built torch/torchvision for Tesla P40
+	bash scripts/setup_mosaic_p40_env.sh
 
 ##@ Testing
 
@@ -68,9 +72,6 @@ test-e2e-slurm-firefox: ## Submit end-to-end browser test to SLURM using Firefox
 e2e-hf-space: ## Full e2e check of the deployed HF Space (needs only playwright)
 	python scripts/hf_space_e2e.py --out-dir hf_e2e_out
 
-test-watch: ## Run tests in watch mode (requires pytest-watch)
-	$(PYTEST) tests/ --watch
-
 ##@ Code Quality
 
 lint: ## Run linting checks with pylint
@@ -110,7 +111,7 @@ DOCKER_COMMON_ARGS := --shm-size=3G --env HF_TOKEN="$(HF_TOKEN)" --env HF_HOME=/
 
 docker-build: ## Build Docker image
 	@echo "Building Docker image..."
-	@./build.sh
+	@./build.sh $(DOCKER_IMAGE_NAME):$(DOCKER_TAG)
 
 docker-build-no-cache: ## Build Docker image without cache
 	@echo "Building Docker image (no cache)..."

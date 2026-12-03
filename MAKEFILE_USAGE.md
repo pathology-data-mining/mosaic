@@ -32,6 +32,12 @@ Install all dependencies including development tools (pytest, pylint, black, pla
 make install-dev
 ```
 
+### `make install-p40`
+Build a separate `mosaic-p40` environment with PyTorch and torchvision compiled from source for Tesla P40 GPUs (`sm_61`, which current prebuilt wheels omit). Runs `scripts/setup_mosaic_p40_env.sh`; see the script's `--help` for the toolchain and CUDA environment variables.
+```bash
+make install-p40
+```
+
 ## Testing
 
 ### `make test`
@@ -172,7 +178,7 @@ make run-batch CSV=data/settings.csv OUTPUT=output/
 ## Docker
 
 ### `make docker-build`
-Build Docker image for Mosaic by running `./build.sh`, which always tags `mskmind/mosaic:latest`. No SSH key or GitHub token is needed (all dependencies are public).
+Build Docker image for Mosaic by running `./build.sh $(DOCKER_IMAGE_NAME):$(DOCKER_TAG)` (default `mskmind/mosaic:latest`). No SSH key or GitHub token is needed (all dependencies are public).
 ```bash
 make docker-build
 ```
@@ -449,7 +455,7 @@ make docker-run-batch CSV=path/to/batch_settings.csv
 
 ## Customization
 
-You can customize Makefile variables on the command line (the Makefile assigns them with `:=`, so exported environment variables do not override them) or by editing the Makefile:
+You can customize the Docker variables (`DOCKER_IMAGE_NAME`, `DOCKER_TAG`, `DOCKER_REGISTRY`) on the command line or through environment variables:
 
 ```bash
 make docker-build-no-cache DOCKER_IMAGE_NAME=my-custom-mosaic DOCKER_TAG=dev

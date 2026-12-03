@@ -5,6 +5,7 @@
 ```bash
 # Setup
 make install-dev              # Install dev dependencies
+make install-p40              # Tesla P40 env (source-built torch)
 make help                     # Show all available commands
 
 # Testing
@@ -86,7 +87,7 @@ make ci-docker                # Build Docker for CI
 - Use `make test-specific TEST=path/to/test` for debugging
 - Use `make test-verbose` to see print statements
 - Use `make info` to see project information
-- Pass variables on the command line to customize Docker (exported environment variables do not override the Makefile's `:=` assignments; `make docker-build` always tags `mskmind/mosaic:latest` via `build.sh`):
+- Customize Docker with `DOCKER_IMAGE_NAME`, `DOCKER_TAG` and `DOCKER_REGISTRY` (command line or environment):
   ```bash
   make docker-build-no-cache DOCKER_TAG=v1.0.0
   make docker-push DOCKER_REGISTRY=myregistry.com DOCKER_TAG=v1.0.0

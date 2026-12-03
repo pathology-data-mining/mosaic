@@ -30,18 +30,19 @@ make run-batch CSV=settings.csv OUTPUT=dir/ # Batch processing CLI
 
 ### Dependencies Installation
 
-This project has **private dependencies** that require SSH key access:
-- **paladin** (private): `ssh://git@github.com/pathology-data-mining/paladin.git@dev`
-- **mussel** (public): `https://github.com/pathology-data-mining/Mussel.git@mosaic-dev`
+Both git dependencies are public and pinned (no SSH key or token needed):
+- **paladin**: `https://github.com/kmboehm/paladin.git` at commit `3686f49`
+- **mussel-pathology**: `https://github.com/pathology-data-mining/Mussel.git` at tag `v1.6.0`
 
-Ensure SSH keys are configured before running `uv sync` or Docker builds.
+`uv sync` installs exactly `uv.lock`; CI runs `uv lock --check` and the Docker image uses `uv sync --frozen`.
 
 ## Architecture
 
 ### Module Hierarchy
 
 ```
-mosaic.gradio_app:main()         # CLI entry point
+mosaic.launcher:main()           # `mosaic` command; supervises the UI when MOSAIC_SUPERVISE=1
+mosaic.gradio_app:main()         # CLI / UI router
   ├── ModelCache                 # Pre-load models for batch processing
   ├── analyze_slide()            # Single slide (original, backward compatible)
   ├── analyze_slide_with_models() # Batch-aware (uses pre-loaded models)
@@ -212,12 +213,11 @@ SERVER_PORT = int(os.environ.get("GRADIO_SERVER_PORT", "7860"))
 
 | Workflow | Trigger | Matrix | Key Steps |
 |----------|---------|--------|-----------|
-| `tests.yml` | Push to main/dev, PRs | Python 3.10, 3.11 | Setup SSH, install uv, run `make test-coverage` |
+| `tests.yml` | Push to main/dev, PRs | Python 3.10, 3.11 | `uv lock --check`, `uv sync --locked`, `make test-coverage`, `make test-integration` |
 | `code-quality.yml` | Push, PRs | N/A | `format-check` (blocking), `lint` (informational) |
-| `docker.yml` | Push to main/dev, tags, PRs | N/A | Multi-registry push (GHCR, Docker Hub) |
+| `docker.yml` | Push to main/dev, tags, PRs | N/A | Build, smoke test (imports, wrapper, supervised UI `/healthz`), push to GHCR / Docker Hub |
 
 **Required Secrets**:
-- `SSH_PRIVATE_KEY` - Access to private paladin repo
 - `HF_TOKEN` - HuggingFace model access
 - `CODECOV_TOKEN` - Coverage reporting (optional)
 
@@ -236,12 +236,12 @@ Runs on every commit:
 ### Building
 
 ```bash
-make docker-build          # Uses SSH agent forwarding
+make docker-build          # ./build.sh $(DOCKER_IMAGE_NAME):$(DOCKER_TAG)
 # OR
-GH_TOKEN=<token> docker build --secret id=GH_TOKEN .
+docker build -t mskmind/mosaic:latest .
 ```
 
-**Important**: Docker builds need either SSH key or `GH_TOKEN` for private paladin dependency.
+No credentials are needed to build: all dependencies are public.
 
 ### Running
 
@@ -259,7 +259,7 @@ make docker-shell                            # Interactive debugging
 
 3. **Tests Without GPU**: All tests must work without GPU. Use fixtures from `conftest.py` for mocking.
 
-4. **Private Dependencies**: When changing dependencies in `pyproject.toml`, ensure SSH keys are configured before `uv sync`.
+4. **Dependencies**: After changing `pyproject.toml`, run `uv lock` and commit `uv.lock` (CI fails on a stale lock). Pin git dependencies to a tag or commit.
 
 5. **Gradio State**: For multi-component state updates, return dictionary with component IDs as keys or use `gr.update()`.
 
@@ -351,7 +351,6 @@ See `scripts/README.md` for detailed documentation on all validation scripts.
 - **Optimized**: Load models once (5 model loads for 10 slides)
 - **Result**: 1.25x-1.45x overall speedup, ~90% reduction in model loading overhead
 
-See `BATCH_PROCESSING_IMPLEMENTATION.md` for implementation details.
 
 ### Profiling
 
