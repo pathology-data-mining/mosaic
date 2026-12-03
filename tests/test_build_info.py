@@ -48,3 +48,26 @@ def test_log_runtime_build_info_emits_module_path(monkeypatch, mocker):
     assert "Runtime build info:" in message
     assert "build_sha=abc1234" in message
     assert "module_path=" in message
+
+
+def test_provenance_records_code_models_and_settings():
+    from mosaic.build_info import format_provenance, get_provenance
+    from mosaic.model_versions import MODEL_REPO, MODEL_REPO_REVISION
+
+    prov = get_provenance(paladin_weights="ats")
+    assert prov["mosaic_version"]
+    assert prov["models"][MODEL_REPO] == MODEL_REPO_REVISION
+    assert prov["paladin_weights"] == "ats"
+    assert prov["tile_subsample"]["seed"] == 0
+    assert prov["mussel"]["version"]
+    import json
+
+    json.dumps(prov)  # must be serialisable for run_metadata.json
+    assert MODEL_REPO_REVISION[:7] in format_provenance(prov)
+
+
+def test_provenance_prefers_injected_build_sha(monkeypatch):
+    from mosaic.build_info import get_provenance
+
+    monkeypatch.setenv("MOSAIC_BUILD_SHA", "abc1234def")
+    assert get_provenance()["mosaic_commit"] == "abc1234def"

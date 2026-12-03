@@ -15,6 +15,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from mosaic.inference.data import (
+    DEFAULT_N_MAX_TILES,
     SiteType,
     TileFeatureTensorDataset,
     encode_sex,
@@ -102,7 +103,7 @@ def run_with_model(
         tile_features=features,
         sex=sex,
         tissue_site_idx=tissue_site_idx,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
     dataloader = DataLoader(
         dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers

@@ -48,6 +48,8 @@ class ResultMetadata:
     timestamp: str
     settings: dict
     cancer_subtype: Optional[str] = None
+    # Code/model versions that produced the result (see build_info.get_provenance)
+    provenance: Optional[dict] = None
 
 
 # Analysis IDs are generated as "<uuid4>_<index>". They also arrive from a
@@ -87,6 +89,7 @@ def save_analysis_results(
     aeon_results: Optional[pd.DataFrame],
     paladin_results: Optional[pd.DataFrame],
     slide_mask: Optional[Image.Image],
+    provenance: Optional[dict] = None,
 ) -> bool:
     """Save analysis results for a user.
 
@@ -101,6 +104,7 @@ def save_analysis_results(
         aeon_results: Aeon predictions DataFrame
         paladin_results: Paladin predictions DataFrame
         slide_mask: Tissue segmentation mask
+        provenance: Code/model versions that produced the result
 
     Returns:
         True if saved successfully, False otherwise
@@ -125,6 +129,7 @@ def save_analysis_results(
             timestamp=datetime.utcnow().isoformat(),
             settings=settings,
             cancer_subtype=cancer_subtype,
+            provenance=provenance,
         )
         metadata_path = results_dir / "metadata.json"
         with open(metadata_path, "w") as f:

@@ -37,6 +37,7 @@ from mosaic.analysis import (
     run_inference_from_features,
 )
 from mosaic.data_directory import get_tcga_cache_directory
+from mosaic.build_info import format_provenance, get_provenance
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 
 AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
@@ -205,6 +206,9 @@ def analyze_slides(
     profile: Optional[gr.OAuthProfile] = None,
 ):
     global _model_download_thread, _core_models_complete
+
+    # Code/model versions behind this run; saved with results and shown in UI.
+    run_provenance = get_provenance(paladin_weights=paladin_weights)
 
     def _truncate_name(name: str, max_length: int = 40) -> str:
         """Truncate long filenames for progress display.
@@ -583,6 +587,7 @@ def analyze_slides(
                             aeon_results=aeon_results,
                             paladin_results=paladin_results,
                             slide_mask=slide_mask,
+                            provenance=run_provenance,
                         )
                     except Exception as e:
                         logger.warning(f"Failed to save user results (non-fatal): {e}")
@@ -883,7 +888,14 @@ def analyze_slides(
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)
         paladin_note_update = gr.update(
-            value="\n\n".join([PALADIN_NOTE, *msi_notes]), visible=True
+            value="\n\n".join(
+                [
+                    PALADIN_NOTE,
+                    *msi_notes,
+                    f"<small>Run info: {format_provenance(run_provenance)}</small>",
+                ]
+            ),
+            visible=True,
         )
         # The CSV keeps full subtype names; the table shows the OncoTree code
         # (the full name is in the Aeon table) so rows stay one line high.

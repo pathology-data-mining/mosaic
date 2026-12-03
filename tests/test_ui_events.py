@@ -246,6 +246,9 @@ class TestGeneratorBehavior:
             )
         )
         assert mock_save.call_args.kwargs["settings"]["paladin_weights"] == "subtype"
+        prov = mock_save.call_args.kwargs["provenance"]
+        assert prov["paladin_weights"] == "subtype"
+        assert prov["models"]
 
     @pytest.mark.parametrize("weights", ["ats", "subtype"])
     @patch("mosaic.ui.pipeline.load_all_models")

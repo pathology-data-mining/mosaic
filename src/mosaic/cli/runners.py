@@ -11,8 +11,44 @@ from mosaic.analysis import (
     extract_slide_features,
     run_inference_from_features,
 )
+from mosaic.build_info import get_provenance
 from mosaic.model_manager import load_all_models
 from mosaic.ui.utils import get_oncotree_code_name
+
+
+def _write_run_metadata(output_dir: Path, args: Namespace, inputs: dict) -> None:
+    """Write run_metadata.json: code/model provenance plus the run's inputs, so
+    every output in this directory can be traced to what produced it."""
+    import json
+
+    metadata = {
+        "provenance": get_provenance(
+            paladin_weights=getattr(args, "paladin_weights", None)
+        ),
+        "inputs": inputs,
+        "created": pd.Timestamp.now(tz="UTC").isoformat(),
+    }
+    path = output_dir / "run_metadata.json"
+    try:
+        path.write_text(json.dumps(metadata, indent=2, default=str))
+        logger.info(f"Saved run metadata to {path}")
+    except OSError as e:
+        logger.warning(f"Could not write run metadata to {path}: {e}")
+
+
+def _run_inputs(args: Namespace) -> dict:
+    keys = (
+        "slide_path",
+        "slide_csv",
+        "site_type",
+        "sex",
+        "tissue_site",
+        "cancer_subtype",
+        "ihc_subtype",
+        "segmentation_config",
+        "paladin_weights",
+    )
+    return {k: getattr(args, k, None) for k in keys}
 
 
 def _cancer_subtype_requires_aeon(cancer_subtype: str | None) -> bool:
@@ -91,6 +127,7 @@ def run_single_slide(
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    _write_run_metadata(output_dir, args, _run_inputs(args))
     slide_name = Path(args.slide_path).stem
 
     if slide_mask is not None:
@@ -132,6 +169,7 @@ def run_batch(
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    _write_run_metadata(output_dir, args, _run_inputs(args))
 
     # Load and validate settings
     settings_df = load_settings(args.slide_csv)

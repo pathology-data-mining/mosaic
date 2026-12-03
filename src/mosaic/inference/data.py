@@ -335,7 +335,8 @@ class SiteType(Enum):
     METASTASIS = "Metastasis"
 
 
-# Seed for subsampling slides with more than n_max_tiles tiles.
+# Slides with more tiles than this are subsampled (with a fixed seed).
+DEFAULT_N_MAX_TILES = 20000
 TILE_SUBSAMPLE_SEED = 0
 
 
@@ -346,7 +347,7 @@ class TileFeatureTensorDataset(Dataset):
         tile_features: np.ndarray,
         sex: int = None,
         tissue_site_idx: int = None,
-        n_max_tiles: int = 20000,
+        n_max_tiles: int = DEFAULT_N_MAX_TILES,
     ) -> None:
         """Initialize the dataset.
 

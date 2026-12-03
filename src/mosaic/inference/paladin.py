@@ -20,7 +20,11 @@ import torch
 from loguru import logger
 from torch.utils.data import DataLoader
 
-from mosaic.inference.data import SiteType, TileFeatureTensorDataset
+from mosaic.inference.data import (
+    DEFAULT_N_MAX_TILES,
+    SiteType,
+    TileFeatureTensorDataset,
+)
 from mosaic.data_directory import PALADIN_ATS_MODEL_MAP
 from mosaic.settings import (
     DEFAULT_PALADIN_WEIGHTS,
@@ -277,7 +281,7 @@ def run(
     dataset = TileFeatureTensorDataset(
         tile_features=features,
         site_type=site,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
 
     device = torch.device(
@@ -412,7 +416,7 @@ def run_with_models(
     dataset = TileFeatureTensorDataset(
         tile_features=features,
         site_type=site,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
 
     device = model_cache.device
