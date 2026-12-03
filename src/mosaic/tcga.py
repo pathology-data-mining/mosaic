@@ -23,6 +23,7 @@ from PIL import Image
 
 from mosaic.inference.data import CANCER_TYPE_TO_INT_MAP
 from mosaic.data_directory import get_tcga_cache_directory
+from mosaic.model_versions import MODEL_REPO_REVISION, OPTIMUS_REVISION
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 
 # GDC API endpoints
@@ -59,7 +60,7 @@ METADATA_CACHE_VERSION = 1
 
 # Bump when a pipeline change alters analysis results, so cached results
 # (local and on the HF results dataset) computed by older code are not reused.
-RESULTS_CACHE_VERSION = "mussel-1.6.0"
+RESULTS_CACHE_VERSION = "mussel-1.6.0+seeded-tiles"
 
 
 @dataclass
@@ -809,6 +810,9 @@ def compute_settings_hash(
         "ihc_subtype": ihc_subtype,
         "paladin_weights": paladin_weights,
         "pipeline": RESULTS_CACHE_VERSION,
+        # Pinned weights: a weights update must not replay old cached results.
+        "model_revision": MODEL_REPO_REVISION,
+        "optimus_revision": OPTIMUS_REVISION,
     }
 
     # Sort keys for deterministic JSON

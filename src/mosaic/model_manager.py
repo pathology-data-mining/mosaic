@@ -14,6 +14,11 @@ from loguru import logger
 
 from mosaic.data_directory import get_data_directory
 from mosaic.hardware import IS_T4_GPU, GPU_NAME
+from mosaic.model_versions import (
+    MODEL_REPO,
+    MODEL_REPO_REVISION,
+    OPTIMUS_MODEL_PATH,
+)
 from mussel.models import ModelType, get_model_factory
 
 
@@ -182,10 +187,10 @@ def load_all_models(
         logger.info(f"  GPU memory: {mem:.2f} GB")
 
     # Load Optimus model from Hugging Face Hub
-    logger.info("Loading Optimus model from bioptimus/H-optimus-0...")
+    logger.info(f"Loading Optimus model from {OPTIMUS_MODEL_PATH}...")
     optimus_factory = get_model_factory(ModelType.OPTIMUS)
     optimus_model = optimus_factory.get_model(
-        model_path="hf-hub:bioptimus/H-optimus-0",
+        model_path=OPTIMUS_MODEL_PATH,
         use_gpu=use_gpu,
         gpu_device_id=0 if use_gpu else None,
     )
@@ -304,7 +309,8 @@ def load_paladin_model_for_inference(
             relative_path = Path(str(model_path).removeprefix("data/"))
 
         downloaded_path = hf_hub_download(
-            repo_id="PDM-Group/paladin-aeon-models",
+            repo_id=MODEL_REPO,
+            revision=MODEL_REPO_REVISION,
             filename=str(relative_path),
             cache_dir=data_dir.parent.parent,  # Use HF cache directory
         )

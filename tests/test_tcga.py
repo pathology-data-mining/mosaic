@@ -977,7 +977,8 @@ class TestHFDatasetSync:
 
         mock_hf_hub = ModuleType("huggingface_hub")
         mock_hf_hub.HfApi = mock_hf_api
-        sys.modules["huggingface_hub"] = mock_hf_hub
+        # monkeypatch restores the real module afterwards
+        monkeypatch.setitem(sys.modules, "huggingface_hub", mock_hf_hub)
 
         monkeypatch.setenv("MOSAIC_TCGA_CACHE_HF_REPO", "test-org/test-repo")
 
@@ -987,9 +988,7 @@ class TestHFDatasetSync:
             # Verify API was called
             assert mock_api.upload_file.call_count >= 1
         finally:
-            # Clean up mock
-            if "huggingface_hub" in sys.modules:
-                del sys.modules["huggingface_hub"]
+            pass  # sys.modules restored by monkeypatch
 
     def test_upload_noop_without_env_var(self, tmp_path, monkeypatch):
         """Test that upload is no-op when env var not set."""
@@ -1034,7 +1033,8 @@ class TestHFDatasetSync:
         mock_hf_hub = ModuleType("huggingface_hub")
         mock_hf_hub.HfApi = mock_hf_api
         mock_hf_hub.hf_hub_download = mock_download
-        sys.modules["huggingface_hub"] = mock_hf_hub
+        # monkeypatch restores the real module afterwards
+        monkeypatch.setitem(sys.modules, "huggingface_hub", mock_hf_hub)
 
         monkeypatch.setenv("MOSAIC_TCGA_CACHE_HF_REPO", "test-org/test-repo")
 
@@ -1045,9 +1045,7 @@ class TestHFDatasetSync:
             # Verify files were copied to cache
             assert (tmp_path / file_uuid / "metadata.json").exists()
         finally:
-            # Clean up mock
-            if "huggingface_hub" in sys.modules:
-                del sys.modules["huggingface_hub"]
+            pass  # sys.modules restored by monkeypatch
 
     def test_download_noop_without_env_var(self, tmp_path, monkeypatch):
         """Test that download is no-op when env var not set."""
@@ -1071,7 +1069,8 @@ class TestHFDatasetSync:
 
         mock_hf_hub = ModuleType("huggingface_hub")
         mock_hf_hub.HfApi = mock_hf_api
-        sys.modules["huggingface_hub"] = mock_hf_hub
+        # monkeypatch restores the real module afterwards
+        monkeypatch.setitem(sys.modules, "huggingface_hub", mock_hf_hub)
 
         monkeypatch.setenv("MOSAIC_TCGA_CACHE_HF_REPO", "test-org/test-repo")
 
@@ -1079,9 +1078,7 @@ class TestHFDatasetSync:
             result = download_results_from_hf("test-uuid", cache_dir=tmp_path)
             assert result is False
         finally:
-            # Clean up mock
-            if "huggingface_hub" in sys.modules:
-                del sys.modules["huggingface_hub"]
+            pass  # sys.modules restored by monkeypatch
 
 
 class TestGetCaseMetadataWithCache:
@@ -1475,7 +1472,8 @@ class TestHFAuthenticationFailures:
         mock_hf_hub = ModuleType("huggingface_hub")
         mock_hf_hub.HfApi = lambda: mock_api
         mock_hf_hub.hf_hub_download = MagicMock()
-        sys.modules["huggingface_hub"] = mock_hf_hub
+        # monkeypatch restores the real module afterwards
+        monkeypatch.setitem(sys.modules, "huggingface_hub", mock_hf_hub)
         monkeypatch.setenv("MOSAIC_TCGA_CACHE_HF_REPO", "test-org/test-repo")
 
     @staticmethod

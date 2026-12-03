@@ -10,6 +10,11 @@ from huggingface_hub import snapshot_download
 from loguru import logger
 
 from mosaic.data_directory import set_data_directory
+from mosaic.model_versions import (
+    MODEL_REPO,
+    MODEL_REPO_REVISION,
+    OPTIMUS_MODEL_PATH,
+)
 from mosaic.ui.pipeline import set_cancer_subtype_maps
 from mosaic.ui.utils import get_oncotree_code_name
 
@@ -35,7 +40,8 @@ def download_metadata():
         logger.info("Downloading metadata from HuggingFace Hub...")
         cache_dir = Path(
             snapshot_download(
-                repo_id="PDM-Group/paladin-aeon-models",
+                repo_id=MODEL_REPO,
+                revision=MODEL_REPO_REVISION,
                 allow_patterns=[
                     "*.csv",  # Model maps and metadata
                     "tissue_site_*",  # Tissue site mappings
@@ -77,7 +83,8 @@ def download_core_models():
     # Download CTransPath, Aeon, marker classifier, and metadata files
     # Include metadata to ensure all files are in same HF cache directory
     cache_dir = snapshot_download(
-        repo_id="PDM-Group/paladin-aeon-models",
+        repo_id=MODEL_REPO,
+        revision=MODEL_REPO_REVISION,
         allow_patterns=[
             "ctranspath.pth",
             "aeon_model.pkl",
@@ -97,7 +104,7 @@ def download_core_models():
 
     optimus_factory = get_model_factory(ModelType.OPTIMUS)
     _ = optimus_factory.get_model(
-        model_path="hf-hub:bioptimus/H-optimus-0",
+        model_path=OPTIMUS_MODEL_PATH,
         use_gpu=False,
         gpu_device_id=None,
     )
@@ -121,7 +128,8 @@ def download_paladin_models(include_all: bool = False):
     if include_all:
         allow_patterns += ["paladin_redo/*.pkl", "paladin_ats/*.pkl"]
     cache_dir = snapshot_download(
-        repo_id="PDM-Group/paladin-aeon-models",
+        repo_id=MODEL_REPO,
+        revision=MODEL_REPO_REVISION,
         allow_patterns=allow_patterns,
     )
     # Update data directory to ensure models are found
