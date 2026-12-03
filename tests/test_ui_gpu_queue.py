@@ -139,7 +139,8 @@ def test_healthz_reports_unhealthy():
     from mosaic.ui.app import _healthz
 
     health._reset_for_tests()
-    assert asyncio.run(_healthz(None)).status_code == 200
+    ok = asyncio.run(_healthz(None))
+    assert ok.status_code == 200 and b"mosaic_commit" in ok.body
     health.mark_unhealthy("test")
     try:
         resp = asyncio.run(_healthz(None))

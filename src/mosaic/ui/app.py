@@ -70,8 +70,21 @@ async def _healthz(_request):
     """Liveness for monitors: 503 once the app is in an unrecoverable state."""
     from starlette.responses import JSONResponse
 
+    from mosaic.build_info import get_provenance
+
     body, status = health.health_report(gpu_queue.status())
+    body["mosaic_commit"] = _deployed_commit(get_provenance)
     return JSONResponse(body, status_code=status)
+
+
+_DEPLOYED_COMMIT: list = []
+
+
+def _deployed_commit(get_provenance):
+    """GitHub commit of this deploy (cached: provenance runs git)."""
+    if not _DEPLOYED_COMMIT:
+        _DEPLOYED_COMMIT.append(get_provenance().get("mosaic_commit"))
+    return _DEPLOYED_COMMIT[0]
 
 
 @contextlib.asynccontextmanager
