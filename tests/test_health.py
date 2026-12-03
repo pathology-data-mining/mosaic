@@ -68,4 +68,24 @@ def test_cuda_usable_without_gpu():
 
 def test_report_includes_memory():
     body, _ = health.health_report({})
-    assert body["memory"]["rss_gb"] > 0 and body["memory"]["total_gb"] > 0
+    assert body["memory"]["rss_gb"] > 0 and body["memory"]["host_total_gb"] > 0
+
+
+def test_container_limit_from_cgroup(tmp_path, monkeypatch):
+    real_open = open
+
+    files = {
+        "/sys/fs/cgroup/memory.current": "8589934592",
+        "/sys/fs/cgroup/memory.max": "17179869184",
+    }
+
+    def fake_open(path, *a, **k):
+        if path in files:
+            target = tmp_path / path.replace("/", "_")
+            target.write_text(files[path])
+            return real_open(target, *a, **k)
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    mem = health.memory_status()
+    assert mem["container_used_gb"] == 8.0 and mem["container_limit_gb"] == 16.0

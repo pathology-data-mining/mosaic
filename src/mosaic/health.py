@@ -103,19 +103,53 @@ def check_wedged(gpu_status: dict, wedged_sec: float = WEDGED_SEC) -> bool:
     return False
 
 
+def _cgroup_memory() -> dict:
+    """Container memory use and limit (cgroup v2, else v1), in bytes.
+
+    This is what an out-of-memory kill is judged against; /proc/meminfo shows
+    the whole host.
+    """
+    candidates = [
+        ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+        (
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+        ),
+    ]
+    for used_path, limit_path in candidates:
+        try:
+            with open(used_path) as f:
+                used = int(f.read().strip())
+            with open(limit_path) as f:
+                raw = f.read().strip()
+        except (OSError, ValueError):
+            continue
+        limit = None if raw == "max" or int(raw) >= 2**60 else int(raw)
+        return {"used": used, "limit": limit}
+    return {}
+
+
 def memory_status() -> dict:
-    """Process and host memory in GB (to spot creeping memory before an OOM)."""
+    """Process, container and host memory in GB (to spot creep before an OOM)."""
+    gb = lambda n: round(n / 2**30, 2)  # noqa: E731
+    out: dict = {}
     try:
         import psutil
 
         vm = psutil.virtual_memory()
-        return {
-            "rss_gb": round(psutil.Process().memory_info().rss / 2**30, 2),
-            "available_gb": round(vm.available / 2**30, 2),
-            "total_gb": round(vm.total / 2**30, 2),
-        }
+        out.update(
+            rss_gb=gb(psutil.Process().memory_info().rss),
+            host_available_gb=gb(vm.available),
+            host_total_gb=gb(vm.total),
+        )
     except Exception:  # pylint: disable=broad-except
-        return {}
+        pass
+    cg = _cgroup_memory()
+    if cg:
+        out["container_used_gb"] = gb(cg["used"])
+        if cg["limit"] is not None:
+            out["container_limit_gb"] = gb(cg["limit"])
+    return out
 
 
 def health_report(gpu_status: dict) -> tuple[dict, int]:

@@ -154,13 +154,19 @@ def cancel_session(session_hash: Optional[str]) -> bool:
 
 def gradio_event_alive() -> Optional[Callable[[], bool]]:
     """A callable reporting whether the current Gradio event's client is
-    still connected (Gradio marks the job dead when its stream closes)."""
+    still connected (Gradio marks the job dead when its stream closes).
+
+    Gradio's /cancel endpoint (API clients) waits for the running step to
+    finish before it marks anything, so it cannot be seen from here; the
+    Cancel button sets the run's flag directly instead (cancel_session).
+    """
     try:
         from gradio.context import LocalContext
 
         blocks = LocalContext.blocks.get(None)
         event_id = LocalContext.event_id.get(None)
-        event = blocks._queue.event_ids_to_events.get(event_id)  # noqa: SLF001
+        queue = blocks._queue  # pylint: disable=protected-access
+        event = queue.event_ids_to_events.get(event_id)
     except Exception:  # pylint: disable=broad-except
         return None
     if event is None:

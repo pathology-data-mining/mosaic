@@ -169,3 +169,49 @@ def test_failed_double_click_does_not_orphan_the_real_run():
             a.check()
     finally:
         run_control.unregister(a, "sess-3")
+
+
+def test_event_liveness_with_real_gradio_queue():
+    """Guard against Gradio upgrades: a closed tab (clean_events) must read
+    as 'not alive'."""
+    import subprocess
+    import sys
+    import textwrap
+
+    code = textwrap.dedent(
+        """
+        import asyncio
+        import gradio as gr
+        from gradio.context import LocalContext
+        from gradio.queueing import Event
+        from mosaic import run_control
+
+        with gr.Blocks() as demo:
+            gr.Button().click(lambda: None)
+        demo.queue()
+        q = demo._queue
+        fn = list(demo.fns.values())[0]
+
+        def probe(session):
+            ev = Event(session, fn, None, None)
+            q.event_ids_to_events[ev._id] = ev
+            q.active_jobs = [[ev]]
+            LocalContext.blocks.set(demo)
+            LocalContext.event_id.set(ev._id)
+            return ev, run_control.gradio_event_alive()
+
+        ev, alive = probe("tab")
+        before = alive()
+        asyncio.run(q.clean_events(session_hash="tab"))
+        print("TAB", before, alive())
+
+        ev, alive = probe("other")
+        asyncio.run(q.clean_events(session_hash="tab"))
+        print("OTHER", alive())  # another session's tab closing
+        """
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=300
+    )
+    assert "TAB True False" in out.stdout, out.stdout[-500:] + out.stderr[-2000:]
+    assert "OTHER True" in out.stdout, out.stdout[-500:] + out.stderr[-2000:]
