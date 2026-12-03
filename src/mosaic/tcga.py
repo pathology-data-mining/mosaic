@@ -56,7 +56,8 @@ _oncotree_ancestors_cache: dict[str, list[str]] = {}
 
 # Metadata cache settings
 METADATA_CACHE_FILENAME = "metadata.json"
-METADATA_CACHE_VERSION = 1
+# 2: sex read from demographic.sex_at_birth (v1 entries cached sex=None)
+METADATA_CACHE_VERSION = 2
 
 # Bump when a pipeline change alters analysis results, so cached results
 # (local and on the HF results dataset) computed by older code are not reused.
@@ -380,6 +381,7 @@ def get_slide_metadata(file_uuid: str, token: str | None = None) -> dict:
                 "file_size",
                 "data_format",
                 "cases.demographic.gender",
+                "cases.demographic.sex_at_birth",
                 "cases.primary_site",
                 "cases.project.project_id",
                 "cases.samples.sample_type",
@@ -632,7 +634,9 @@ def convert_gdc_metadata_to_mosaic(
     case = cases[0] if cases else {}
 
     demographic = case.get("demographic", {}) or {}
-    gender = demographic.get("gender")
+    # GDC replaced demographic.gender with sex_at_birth (Data Release 42+);
+    # keep reading gender for older/cached responses.
+    gender = demographic.get("sex_at_birth") or demographic.get("gender")
 
     primary_site = case.get("primary_site")
 

@@ -321,7 +321,11 @@ def analyze_slides(
     # Fail early with a clear message for files that are not readable slides
     # (the upload widget only checks the extension).
     for slide in slides:
-        error = slide_read_error(slide.name if hasattr(slide, "name") else slide)
+        # TCGA slides arrive as Path objects, whose .name is only the filename;
+        # uploads arrive as str paths or file objects whose .name is the path.
+        if not isinstance(slide, (str, os.PathLike)):
+            slide = slide.name
+        error = slide_read_error(slide)
         if error:
             raise gr.Error(error)
 

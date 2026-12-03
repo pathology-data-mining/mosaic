@@ -163,3 +163,31 @@ def test_unreadable_slide_rejected_with_clear_error(
     ):
         with pytest.raises(gr.Error, match="not a readable whole-slide image"):
             _final((None, None, None), "Unknown", sample_files_single, temp_output_dir)
+
+
+@pytest.mark.real_slide_check
+@pytest.mark.parametrize("as_path", [True, False])
+def test_slide_check_uses_full_path_for_path_inputs(
+    maps, temp_output_dir, tmp_path, as_path
+):
+    """TCGA slides arrive as Path objects; Path.name is only the filename."""
+    import gradio as gr
+
+    slide = tmp_path / "cache" / "uuid" / "test_slide_1.svs"
+    slide.parent.mkdir(parents=True)
+    slide.write_text("x")
+    seen = []
+
+    def record(path):
+        seen.append(str(path))
+        return "stop here"
+
+    with patch("mosaic.ui.pipeline.slide_read_error", side_effect=record):
+        with pytest.raises(gr.Error, match="stop here"):
+            _final(
+                (None, None, None),
+                "Unknown",
+                [slide if as_path else str(slide)],
+                temp_output_dir,
+            )
+    assert seen == [str(slide)]

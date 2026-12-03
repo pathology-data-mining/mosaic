@@ -1631,3 +1631,13 @@ class TestGDCAPIRealIntegration:
     def test_query_known_barcode(self):
         """Test querying a known TCGA barcode."""
         pass
+
+
+def test_convert_metadata_reads_sex_at_birth():
+    """GDC replaced demographic.gender with demographic.sex_at_birth."""
+    from mosaic.tcga import convert_gdc_metadata_to_mosaic
+
+    gdc = {"cases": [{"demographic": {"sex_at_birth": "female"}}]}
+    assert convert_gdc_metadata_to_mosaic(gdc, []).sex == "Female"
+    legacy = {"cases": [{"demographic": {"gender": "male"}}]}
+    assert convert_gdc_metadata_to_mosaic(legacy, []).sex == "Male"
