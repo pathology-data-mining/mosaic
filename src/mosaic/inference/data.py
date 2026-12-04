@@ -335,6 +335,11 @@ class SiteType(Enum):
     METASTASIS = "Metastasis"
 
 
+# Slides with more tiles than this are subsampled (with a fixed seed).
+DEFAULT_N_MAX_TILES = 20000
+TILE_SUBSAMPLE_SEED = 0
+
+
 class TileFeatureTensorDataset(Dataset):
     def __init__(
         self,
@@ -342,7 +347,7 @@ class TileFeatureTensorDataset(Dataset):
         tile_features: np.ndarray,
         sex: int = None,
         tissue_site_idx: int = None,
-        n_max_tiles: int = 20000,
+        n_max_tiles: int = DEFAULT_N_MAX_TILES,
     ) -> None:
         """Initialize the dataset.
 
@@ -381,7 +386,13 @@ class TileFeatureTensorDataset(Dataset):
         """
         features = torch.tensor(features, dtype=torch.float32)
         if features.shape[0] > self.n_max_tiles:
-            indices = torch.randperm(features.shape[0])[: self.n_max_tiles]
+            # Fixed-seed generator: the same slide always yields the same
+            # subset, independent of the global RNG state, so results are
+            # reproducible run to run.
+            generator = torch.Generator().manual_seed(TILE_SUBSAMPLE_SEED)
+            indices = torch.randperm(features.shape[0], generator=generator)[
+                : self.n_max_tiles
+            ]
             features = features[indices]
         if features.shape[0] < self.n_max_tiles:
             padding = torch.zeros(

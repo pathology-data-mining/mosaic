@@ -213,3 +213,32 @@ def normalize_settings(
             settings_df.at[idx, "Segmentation Config"] = "Biopsy"
 
     return settings_df, warnings
+
+
+# Per-slide fields that must agree for slides aggregated into one sample:
+# a sample is analysed once, with the first slide's values.
+SAMPLE_LEVEL_FIELDS = ("Sex", "Site Type", "Tissue Site", "Cancer Subtype")
+
+
+def sample_metadata_conflicts(rows) -> list[str]:
+    """Describe sample-level fields that differ across a sample's slides.
+
+    Args:
+        rows: The settings rows (dict-like) of the slides in one sample.
+
+    Returns:
+        One message per conflicting field; empty if all rows agree.
+    """
+    rows = list(rows)
+    if len(rows) < 2:
+        return []
+    conflicts = []
+    for field in SAMPLE_LEVEL_FIELDS:
+        values = [str(row.get(field, "") or "") for row in rows]
+        if len(set(values)) > 1:
+            conflicts.append(
+                f"{field} differs across the sample's slides "
+                f"({', '.join(sorted(set(values)))}); using '{values[0]}' "
+                "from the first slide"
+            )
+    return conflicts

@@ -5,14 +5,67 @@ from argparse import Namespace
 from pathlib import Path
 from loguru import logger
 
-from mosaic.settings import SETTINGS_COLUMNS, load_settings, normalize_settings
+from mosaic.settings import (
+    SETTINGS_COLUMNS,
+    load_settings,
+    normalize_settings,
+    sample_metadata_conflicts,
+)
 from mosaic.analysis import (
     analyze_slide,
     extract_slide_features,
     run_inference_from_features,
 )
+from mosaic.build_info import get_provenance
 from mosaic.model_manager import load_all_models
 from mosaic.ui.utils import get_oncotree_code_name
+
+
+def _write_run_metadata(output_dir: Path, args: Namespace, inputs: dict) -> None:
+    """Write run_metadata.json: code/model provenance plus the run's inputs, so
+    every output in this directory can be traced to what produced it."""
+    import json
+
+    metadata = {
+        "provenance": get_provenance(
+            paladin_weights=getattr(args, "paladin_weights", None)
+        ),
+        "inputs": inputs,
+        "created": pd.Timestamp.now(tz="UTC").isoformat(),
+    }
+    path = output_dir / "run_metadata.json"
+    try:
+        path.write_text(json.dumps(metadata, indent=2, default=str))
+        logger.info(f"Saved run metadata to {path}")
+    except OSError as e:
+        logger.warning(f"Could not write run metadata to {path}: {e}")
+
+
+def _run_inputs(args: Namespace) -> dict:
+    keys = (
+        "slide_path",
+        "slide_csv",
+        "site_type",
+        "sex",
+        "tissue_site",
+        "cancer_subtype",
+        "ihc_subtype",
+        "segmentation_config",
+        "paladin_weights",
+    )
+    return {k: getattr(args, k, None) for k in keys}
+
+
+def _warn_failed_biomarkers(paladin_results: pd.DataFrame, sample: str = "") -> None:
+    """Failed Paladin models are kept as rows with a blank probability."""
+    failed = paladin_results["Prob. Present"].isna()
+    if failed.any():
+        names = ", ".join(paladin_results.loc[failed, "Biomarker"])
+        where = f" for {sample}" if sample else ""
+        logger.warning(
+            f"{int(failed.sum())} Paladin biomarker model(s) failed{where} "
+            f"(blank probability in the CSV): {names}"
+        )
 
 
 def _cancer_subtype_requires_aeon(cancer_subtype: str | None) -> bool:
@@ -91,6 +144,7 @@ def run_single_slide(
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    _write_run_metadata(output_dir, args, _run_inputs(args))
     slide_name = Path(args.slide_path).stem
 
     if slide_mask is not None:
@@ -105,6 +159,7 @@ def run_single_slide(
         paladin_output_path = output_dir / f"{slide_name}_paladin_results.csv"
         paladin_results.to_csv(paladin_output_path, index=False)
         logger.info(f"Saved Paladin results to {paladin_output_path}")
+        _warn_failed_biomarkers(paladin_results)
 
 
 def run_batch(
@@ -132,6 +187,7 @@ def run_batch(
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    _write_run_metadata(output_dir, args, _run_inputs(args))
 
     # Load and validate settings
     settings_df = load_settings(args.slide_csv)
@@ -310,6 +366,8 @@ def _process_multi_slide_sample(
 
     # Run inference on aggregated features
     first_row = slide_list[0][2]
+    for conflict in sample_metadata_conflicts(row for _, _, row in slide_list):
+        logger.warning(f"[{sample_id}] {conflict}")
     sex_idx_val = encode_sex(first_row["Sex"]) if first_row.get("Sex") else None
     ts_idx_val = encode_tissue_site(first_row.get("Tissue Site", "Unknown"))
 
@@ -356,6 +414,7 @@ def _save_batch_outputs(
             paladin_output_path = output_dir / f"{sid}_paladin_results.csv"
             sample_paladin.to_csv(paladin_output_path, index=False)
             logger.info(f"Saved Paladin results to {paladin_output_path}")
+            _warn_failed_biomarkers(sample_paladin, sid)
 
     if all_aeon_results:
         combined_aeon_results = pd.concat([df for _, df in all_aeon_results], axis=1)

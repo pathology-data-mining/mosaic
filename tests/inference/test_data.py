@@ -190,3 +190,39 @@ class TestTileFeatureTensorDataset:
                 tile_features=features,
             )
             assert dataset.features.shape[1] == dim
+
+
+class TestTileSubsamplingDeterminism:
+    """Slides with more tiles than n_max_tiles are subsampled. That must be
+    reproducible: the same slide must always give the same model input
+    (previously an unseeded torch.randperm made results vary run to run)."""
+
+    def _features(self, n=50, dim=4):
+        return np.arange(n * dim, dtype=np.float32).reshape(n, dim)
+
+    def test_same_input_same_subset(self):
+        feats = self._features()
+        a = TileFeatureTensorDataset(
+            site_type=SiteType.PRIMARY, tile_features=feats, n_max_tiles=10
+        ).features
+        torch.manual_seed(12345)  # global RNG state must not matter
+        b = TileFeatureTensorDataset(
+            site_type=SiteType.PRIMARY, tile_features=feats, n_max_tiles=10
+        ).features
+        assert torch.equal(a, b)
+
+    def test_subset_is_distinct_real_tiles(self):
+        feats = self._features()
+        sub = TileFeatureTensorDataset(
+            site_type=SiteType.PRIMARY, tile_features=feats, n_max_tiles=10
+        ).features
+        rows = {tuple(r.tolist()) for r in sub}
+        assert len(rows) == 10
+        assert rows <= {tuple(r) for r in feats.tolist()}
+
+    def test_small_slides_unchanged(self):
+        feats = self._features(n=5)
+        out = TileFeatureTensorDataset(
+            site_type=SiteType.PRIMARY, tile_features=feats, n_max_tiles=10
+        ).features
+        assert torch.equal(out[:5], torch.tensor(feats))

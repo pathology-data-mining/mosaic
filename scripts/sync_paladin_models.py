@@ -235,7 +235,9 @@ def phase_gen_configs(project: str, csv_path: Path) -> None:
         raise FileNotFoundError(f"Storage directory not found: {storage_dir}")
 
     combos = get_best_run_per_combo(project, csv_path)
-    print(f"Found {len(combos)} (histology, target_name) combos for project={project!r}")
+    print(
+        f"Found {len(combos)} (histology, target_name) combos for project={project!r}"
+    )
 
     PALADIN_CONF_DIR.mkdir(parents=True, exist_ok=True)
     logs_dir = PALADIN_REPO / "logs"
@@ -279,9 +281,7 @@ def phase_gen_configs(project: str, csv_path: Path) -> None:
 
     # Write the sbatch submit script
     needs_export = [
-        run_id
-        for run_id in combos.values()
-        if not find_pkl(storage_dir, run_id)
+        run_id for run_id in combos.values() if not find_pkl(storage_dir, run_id)
     ]
 
     run_id_list = "\n".join(f"    {r}" for r in needs_export)
@@ -293,7 +293,9 @@ def phase_gen_configs(project: str, csv_path: Path) -> None:
         run_id_list=run_id_list,
     )
 
-    submit_script = MOSAIC_ROOT / "scripts" / f"submit_{project.replace('-', '_')}_pickles.sh"
+    submit_script = (
+        MOSAIC_ROOT / "scripts" / f"submit_{project.replace('-', '_')}_pickles.sh"
+    )
     submit_script.write_text(sbatch_content)
     submit_script.chmod(0o755)
     print(f"\nSubmit script written to: {submit_script}")
@@ -344,7 +346,9 @@ def phase_upload(project: str, csv_path: Path) -> None:
 
     for pkl_path_str in pkl_files:
         pkl_path = Path(pkl_path_str)
-        run_id = pkl_path.parent.parent.name  # .../paladin-redo/{run_id}/checkpoints/...
+        run_id = (
+            pkl_path.parent.parent.name
+        )  # .../paladin-redo/{run_id}/checkpoints/...
 
         if run_id not in expected_run_ids:
             continue  # not a best-run pkl, skip
@@ -388,7 +392,10 @@ def phase_upload(project: str, csv_path: Path) -> None:
     for batch_start in range(0, len(to_upload), BATCH_SIZE):
         batch = to_upload[batch_start : batch_start + BATCH_SIZE]
         batch_end = batch_start + len(batch)
-        print(f"  Committing files {batch_start + 1}–{batch_end} of {len(to_upload)} ...", flush=True)
+        print(
+            f"  Committing files {batch_start + 1}–{batch_end} of {len(to_upload)} ...",
+            flush=True,
+        )
         operations = [
             CommitOperationAdd(path_in_repo=hf_path, path_or_fileobj=str(local_path))
             for hf_path, local_path in batch
@@ -445,7 +452,9 @@ def phase_update_map(project: str, csv_path: Path) -> None:
         )
 
     if missing:
-        print(f"ERROR: {len(missing)} run_ids have no pkl file yet (run upload phase first?):")
+        print(
+            f"ERROR: {len(missing)} run_ids have no pkl file yet (run upload phase first?):"
+        )
         for r in sorted(missing)[:10]:
             print(f"  {r}")
         if len(missing) > 10:
@@ -500,7 +509,9 @@ def phase_update_map(project: str, csv_path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--project",
         required=True,

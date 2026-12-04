@@ -564,3 +564,49 @@ class TestValidationWithUpload:
             assert validated_df.iloc[1]["Cancer Subtype"] == "Unknown"
         finally:
             Path(temp_path).unlink(missing_ok=True)
+
+
+class TestSampleMetadataConflicts:
+    """Slides aggregated into one sample are analysed with the first slide's
+    metadata; disagreements must be reported, not silently ignored."""
+
+    def test_consistent_rows_no_conflicts(self):
+        from mosaic.settings import sample_metadata_conflicts
+
+        rows = [
+            {
+                "Sex": "Female",
+                "Site Type": "Primary",
+                "Tissue Site": "Ovary",
+                "Cancer Subtype": "Unknown",
+            },
+            {
+                "Sex": "Female",
+                "Site Type": "Primary",
+                "Tissue Site": "Ovary",
+                "Cancer Subtype": "Unknown",
+            },
+        ]
+        assert sample_metadata_conflicts(rows) == []
+
+    def test_reports_each_conflicting_field(self):
+        from mosaic.settings import sample_metadata_conflicts
+
+        rows = [
+            {
+                "Sex": "Female",
+                "Site Type": "Primary",
+                "Tissue Site": "Ovary",
+                "Cancer Subtype": "Unknown",
+            },
+            {
+                "Sex": "Female",
+                "Site Type": "Metastatic",
+                "Tissue Site": "Omentum",
+                "Cancer Subtype": "Unknown",
+            },
+        ]
+        conflicts = sample_metadata_conflicts(rows)
+        assert len(conflicts) == 2
+        assert any("Site Type" in c and "Primary" in c for c in conflicts)
+        assert any("Tissue Site" in c for c in conflicts)

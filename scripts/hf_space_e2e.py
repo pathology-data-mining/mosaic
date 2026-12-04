@@ -187,6 +187,23 @@ def _open_app(page, url: str) -> None:
     )
 
 
+def stage_health(args) -> dict:
+    """Read /healthz: the app reports wedged analyses and broken CUDA."""
+    url = args.url.rstrip("/") + "/healthz"
+    try:
+        with urllib.request.urlopen(_request(url), timeout=30) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"note": "no /healthz on this deploy"}
+        body = exc.read().decode(errors="replace")[:500]
+        raise StageFailure(
+            f"app reports unhealthy (HTTP {exc.code}): {body}",
+            "app_unhealthy",
+            {"http_status": exc.code, "body": body},
+        ) from exc
+
+
 def stage_ui_load(page, args) -> dict:
     _open_app(page, args.url)
     return {"title": page.title()}
@@ -233,7 +250,7 @@ def stage_download(args) -> dict:
 
 def _select_dropdown(page, label: str, value: str) -> None:
     page.get_by_label(label).click()
-    page.get_by_role("option", name=value).click()
+    page.get_by_role("option", name=value, exact=True).click()
 
 
 def stage_analysis(page, args, slide_path: Path) -> dict:
@@ -477,6 +494,7 @@ def main(argv=None) -> int:
                 raise
             time.sleep(30)
             _run_stage(report, "runtime_after_restart", lambda: stage_runtime(args))
+        _run_stage(report, "health", lambda: stage_health(args))
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:

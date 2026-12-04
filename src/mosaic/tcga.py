@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
@@ -23,6 +24,7 @@ from PIL import Image
 
 from mosaic.inference.data import CANCER_TYPE_TO_INT_MAP
 from mosaic.data_directory import get_tcga_cache_directory
+from mosaic.model_versions import MODEL_REPO_REVISION, OPTIMUS_REVISION
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
 
 # GDC API endpoints
@@ -55,11 +57,12 @@ _oncotree_ancestors_cache: dict[str, list[str]] = {}
 
 # Metadata cache settings
 METADATA_CACHE_FILENAME = "metadata.json"
-METADATA_CACHE_VERSION = 1
+# 2: sex read from demographic.sex_at_birth (v1 entries cached sex=None)
+METADATA_CACHE_VERSION = 2
 
 # Bump when a pipeline change alters analysis results, so cached results
 # (local and on the HF results dataset) computed by older code are not reused.
-RESULTS_CACHE_VERSION = "mussel-1.6.0"
+RESULTS_CACHE_VERSION = "mussel-1.6.0+seeded-tiles"
 
 
 @dataclass
@@ -379,6 +382,7 @@ def get_slide_metadata(file_uuid: str, token: str | None = None) -> dict:
                 "file_size",
                 "data_format",
                 "cases.demographic.gender",
+                "cases.demographic.sex_at_birth",
                 "cases.primary_site",
                 "cases.project.project_id",
                 "cases.samples.sample_type",
@@ -631,7 +635,9 @@ def convert_gdc_metadata_to_mosaic(
     case = cases[0] if cases else {}
 
     demographic = case.get("demographic", {}) or {}
-    gender = demographic.get("gender")
+    # GDC replaced demographic.gender with sex_at_birth (Data Release 42+);
+    # keep reading gender for older/cached responses.
+    gender = demographic.get("sex_at_birth") or demographic.get("gender")
 
     primary_site = case.get("primary_site")
 
@@ -809,12 +815,26 @@ def compute_settings_hash(
         "ihc_subtype": ihc_subtype,
         "paladin_weights": paladin_weights,
         "pipeline": RESULTS_CACHE_VERSION,
+        # Pinned weights: a weights update must not replay old cached results.
+        "model_revision": MODEL_REPO_REVISION,
+        "optimus_revision": OPTIMUS_REVISION,
     }
 
     # Sort keys for deterministic JSON
     settings_json = json.dumps(settings_dict, sort_keys=True)
     hash_obj = hashlib.sha256(settings_json.encode("utf-8"))
     return hash_obj.hexdigest()[:12]
+
+
+def _write_atomic(path: Path, write) -> None:
+    """Write via a temp file + rename, so concurrent runs caching the same
+    slide/settings (or a reader) never see a half-written file."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def save_analysis_results(
@@ -851,17 +871,19 @@ def save_analysis_results(
         # Save aeon results (with index - "Cancer Subtype")
         if aeon_results is not None:
             aeon_path = results_dir / "aeon_results.csv"
-            aeon_results.to_csv(aeon_path, index=True)
+            _write_atomic(aeon_path, lambda f: aeon_results.to_csv(f, index=True))
 
         # Save paladin results (no index)
         if paladin_results is not None:
             paladin_path = results_dir / "paladin_results.csv"
-            paladin_results.to_csv(paladin_path, index=False)
+            _write_atomic(
+                paladin_path, lambda f: paladin_results.to_csv(f, index=False)
+            )
 
         # Save slide mask
         if slide_mask is not None:
             mask_path = results_dir / "slide_mask.png"
-            slide_mask.save(mask_path)
+            _write_atomic(mask_path, lambda f: slide_mask.save(f, format="PNG"))
 
         logger.info(
             f"Successfully cached analysis results for {file_uuid}/{settings_hash}"

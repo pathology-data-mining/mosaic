@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DOCKER_NAME="tomp/mosaic-gradio"
+DOCKER_NAME="mskmind/mosaic"
 MOSAIC_PORT=7860
 
 SHORT_HOST=$(hostname --short)

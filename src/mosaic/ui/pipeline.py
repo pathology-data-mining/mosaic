@@ -37,7 +37,33 @@ from mosaic.analysis import (
     run_inference_from_features,
 )
 from mosaic.data_directory import get_tcga_cache_directory
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS
+from mosaic.build_info import format_provenance, get_provenance
+from mosaic.slide_validation import slide_read_error
+from mosaic.maintenance import touch_dirs
+from mosaic import health
+from mosaic.gpu_queue import GpuBusyError, format_wait, gpu_queue
+from mosaic import run_control
+from mosaic.run_control import AnalysisStopped, RunControl
+from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
+
+
+def _slide_path(slide) -> str:
+    """Filesystem path of a slide input.
+
+    TCGA slides arrive as Path objects, whose .name is only the filename;
+    uploads arrive as str paths or file objects whose .name is the path.
+    """
+    if isinstance(slide, (str, os.PathLike)):
+        return str(slide)
+    return slide.name
+
+
+AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
+PALADIN_NOTE = (
+    "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
+    "Near 1.0 = likely present, near 0.0 = likely absent. "
+    "**Weights:** which Paladin models produced each prediction."
+)
 from mosaic.model_manager import load_all_models
 from mosaic.hardware import IS_HF_SPACES, IS_T4_GPU, GPU_TYPE, DEFAULT_NUM_WORKERS
 from mosaic.telemetry import extract_user_info
@@ -199,6 +225,9 @@ def analyze_slides(
 ):
     global _model_download_thread, _core_models_complete
 
+    # Code/model versions behind this run; saved with results and shown in UI.
+    run_provenance = get_provenance(paladin_weights=paladin_weights)
+
     def _truncate_name(name: str, max_length: int = 40) -> str:
         """Truncate long filenames for progress display.
 
@@ -246,6 +275,12 @@ def analyze_slides(
 
     if slides is None or len(slides) == 0:
         raise gr.Error("Please upload at least one slide.")
+    if run_control.MAX_SLIDES_PER_RUN and len(slides) > run_control.MAX_SLIDES_PER_RUN:
+        raise gr.Error(
+            f"Please analyze at most {run_control.MAX_SLIDES_PER_RUN} slides per "
+            f"run on the public Space ({len(slides)} selected). Larger batches "
+            "can be run with the Mosaic command line or Docker image."
+        )
     if user_dir is None:
         if request is not None:
             user_dir = create_user_directory(None, request)
@@ -254,6 +289,9 @@ def analyze_slides(
             import tempfile
 
             user_dir = Path(tempfile.mkdtemp(prefix="mosaic_"))
+    # The session folder may have been reaped while the tab sat idle.
+    user_dir = Path(user_dir)
+    user_dir.mkdir(parents=True, exist_ok=True)
 
     # Handle empty settings_input (e.g., when dataframe is hidden for single slide)
     # Regenerate settings from dropdowns if settings_input is empty
@@ -305,6 +343,13 @@ def analyze_slides(
         settings_input = validated
     if len(slides) != len(settings_input):
         raise gr.Error("Missing settings for uploaded slides")
+
+    # Fail early with a clear message for files that are not readable slides
+    # (the upload widget only checks the extension).
+    for slide in slides:
+        error = slide_read_error(_slide_path(slide))
+        if error:
+            raise gr.Error(error)
 
     # Sex is only required when Aeon must infer the cancer subtype.
     aeon_rows = settings_input["Cancer Subtype"].isin(["Unknown", None, ""])
@@ -380,6 +425,69 @@ def analyze_slides(
         logger.info("T4: Reusing pre-loaded models from global cache")
         model_cache = _global_model_cache
 
+    # Cached results need no GPU, so a run only queues for a GPU slot when it
+    # first has to compute something; cached-only runs never wait.
+    gpu_ticket = None
+    told_waiting = False
+    # Cancel button, closed tab and time limits stop the run cooperatively
+    # (checked at each stage and each tqdm step; see run_control).
+    rc = RunControl(alive=run_control.gradio_event_alive())
+    rc.on_tick = lambda: gpu_ticket is not None and gpu_queue.touch(gpu_ticket)
+    run_control.install_progress_hook()
+    run_control.register(rc, session_hash, progress)
+    # One GPU run per signed-in user (anonymous users: per browser session).
+    gpu_owner = user_info.username or session_hash
+    stopped_note = None
+
+    def _wait_progress(ahead, eta_sec):
+        nonlocal told_waiting
+        rc.check()  # cancelled or disconnected while waiting
+        message = format_wait(ahead, eta_sec)
+        if not told_waiting:
+            told_waiting = True
+            gr.Info(message)
+        progress(0.0, desc=message)
+
+    def _take_gpu_slot():
+        nonlocal model_cache
+        if not health.is_healthy():
+            raise gr.Error(
+                "Mosaic hit an unrecoverable GPU error and is restarting. "
+                "Please try again in a few minutes."
+            )
+        try:
+            ticket = gpu_queue.acquire(on_wait=_wait_progress, owner=gpu_owner)
+        except GpuBusyError as e:
+            raise gr.Error(str(e)) from e
+        rc.start_gpu()
+        # Another run may have loaded the shared T4 models while we waited.
+        if model_cache is None and IS_T4_GPU and _global_model_cache is not None:
+            model_cache = _global_model_cache
+        return ticket
+
+    def _release_gpu():
+        """Free models and the GPU slot (idempotent).
+
+        Called before the error-path yield: when the run was cancelled nobody
+        resumes the generator, so its finally block may not run until GC.
+        """
+        nonlocal gpu_ticket
+        if gpu_ticket is None:
+            return
+        try:
+            if model_cache is not None and not IS_T4_GPU:
+                logger.info("Cleaning up model cache after batch")
+                model_cache.cleanup()
+            elif IS_T4_GPU and model_cache is not None:
+                logger.info(
+                    "T4: Keeping core models loaded, cleaning up Paladin models only"
+                )
+                model_cache.cleanup_paladin()
+        finally:
+            gpu_queue.release(gpu_ticket)
+            gpu_ticket = None
+            health.release_memory()
+
     try:
         # ---------------------------------------------------------------
         # Process samples. For single-slide samples (the common case) the
@@ -391,8 +499,26 @@ def analyze_slides(
 
         total_samples = len(sample_groups)
         sample_idx = 0
+        in_use = [user_dir] + [Path(_slide_path(s)).parent for s in slides]
 
         for sample_id, slide_list in sample_groups.items():
+            # Keep this run's folders fresh so reap_ephemeral leaves them alone.
+            touch_dirs(in_use)
+            if rc.run_budget_exceeded():
+                minutes = round(rc.max_run_sec / 60)
+                stopped_note = (
+                    f"> ⚠️ **Stopped after {sample_idx} of {total_samples} "
+                    f"samples:** runs on the public Space are limited to "
+                    f"{minutes} min of GPU time. Analyze the remaining slides "
+                    "in a new run, or use the Mosaic command line or Docker "
+                    "image for large batches."
+                )
+                logger.warning(stopped_note)
+                gr.Warning(stopped_note.lstrip("> "))
+                break
+            rc.start_sample()
+            rc.check()
+
             # ---- progress label helper ----
             class SlideProgressWrapper:
                 def __init__(self, base_progress, s_idx, total, label):
@@ -402,6 +528,7 @@ def analyze_slides(
                     self.label = _truncate_name(label)
 
                 def __call__(self, current_progress=None, desc=None):
+                    rc.check()  # cancel, disconnect, limits; feeds the watchdog
                     prefix = f"Sample {self.s_idx + 1}/{self.total}: {self.label}"
                     full_desc = f"{prefix} - {desc}" if desc else prefix
                     if current_progress is not None:
@@ -426,6 +553,9 @@ def analyze_slides(
             sample_progress()
 
             first_row = slide_list[0][2]
+            for conflict in sample_metadata_conflicts(row for _, _, row in slide_list):
+                logger.warning(f"[{sample_id}] {conflict}")
+                gr.Warning(f"Sample {sample_id}: {conflict}")
 
             if len(slide_list) == 1:
                 # ---- Single-slide sample: original path (with TCGA cache) ----
@@ -467,6 +597,23 @@ def analyze_slides(
                         "Proceeding with fresh analysis."
                     )
 
+                if (
+                    slide_mask is None
+                    or aeon_results is None
+                    or paladin_results is None
+                ):
+                    if gpu_ticket is None:
+                        gpu_ticket = _take_gpu_slot()
+                        if is_tcga_slide and file_uuid is not None:
+                            # A run ahead of us may have just computed it.
+                            cached = load_analysis_results(file_uuid, settings_hash)
+                            if cached is not None:
+                                slide_mask, aeon_results, paladin_results = cached
+                                cached_slides += 1
+                                _release_gpu()
+                                logger.info(
+                                    f"Cached while waiting: {file_uuid}/{settings_hash}"
+                                )
                 if (
                     slide_mask is None
                     or aeon_results is None
@@ -576,13 +723,16 @@ def analyze_slides(
                             aeon_results=aeon_results,
                             paladin_results=paladin_results,
                             slide_mask=slide_mask,
+                            provenance=run_provenance,
                         )
                     except Exception as e:
                         logger.warning(f"Failed to save user results (non-fatal): {e}")
 
                 # Collect results
                 if slide_mask is not None:
-                    mask_filename = f"{Path(slide_name).stem}_mask.png"
+                    mask_filename = (
+                        f"{Path(slide_name).stem}_{analysis_id[:8]}_mask.png"
+                    )
                     saved = _save_mask_as_png(slide_mask, mask_filename)
                     all_slide_masks.append(
                         (saved if saved is not None else slide_mask, slide_name)
@@ -606,6 +756,8 @@ def analyze_slides(
                 )
 
                 # Ensure models are loaded
+                if gpu_ticket is None:
+                    gpu_ticket = _take_gpu_slot()
                 if model_cache is None:
                     progress(0.0, desc="Loading models for multi-slide sample")
                     model_cache = load_all_models(
@@ -656,7 +808,9 @@ def analyze_slides(
                     per_slide_coords.append(coords)
                     per_sample_ids.append(sample_id)
                     if slide_mask is not None:
-                        mask_filename = f"{Path(slide_name).stem}_mask.png"
+                        mask_filename = (
+                            f"{Path(slide_name).stem}_{analysis_id[:8]}_mask.png"
+                        )
                         saved = _save_mask_as_png(slide_mask, mask_filename)
                         per_slide_masks.append(
                             (saved if saved is not None else slide_mask, slide_name)
@@ -755,7 +909,14 @@ def analyze_slides(
         tracker.upload_to_hf()
         progress(0.99, desc="Analysis complete, wrapping up results")
 
-    except Exception as e:
+    except (Exception, AnalysisStopped) as e:
+        if gpu_ticket is not None and not isinstance(e, AnalysisStopped):
+            # Free GPU memory after OOM; restart if the CUDA context is broken.
+            health.handle_analysis_error(e)
+        _release_gpu()
+        run_control.unregister(rc, session_hash)
+        if isinstance(e, AnalysisStopped):
+            logger.info(f"Analysis {analysis_id} stopped: {e}")
         tracker.log_failure_event(
             error_type=type(e).__name__,
             error_message=str(e),
@@ -781,17 +942,15 @@ def analyze_slides(
             gr.update(interactive=True),
             gr.update(interactive=True),
         )
+        if isinstance(e, AnalysisStopped):
+            raise gr.Error(str(e)) from None
         raise
 
     finally:
-        if model_cache is not None and not IS_T4_GPU:
-            logger.info("Cleaning up model cache after batch")
-            model_cache.cleanup()
-        elif IS_T4_GPU and model_cache is not None:
-            logger.info(
-                "T4: Keeping core models loaded, cleaning up Paladin models only"
-            )
-            model_cache.cleanup_paladin()
+        # Only the run holding the GPU slot may free models; a cached-only run
+        # shares the T4 global cache with whichever run is computing.
+        _release_gpu()
+        run_control.unregister(rc, session_hash)
 
     timestamp = pd.Timestamp.now().strftime("%Y%m%d-%H%M%S")
     combined_paladin_results = (
@@ -814,6 +973,13 @@ def analyze_slides(
     combined_aeon_results = gr.update(visible=False)
     aeon_note_update = gr.update(visible=False)
     aeon_output = gr.DownloadButton(visible=False)
+    if all_subtypes_known:
+        # Say why the Aeon table is missing instead of leaving a silent gap.
+        given = ", ".join(sorted(set(settings_input["Cancer Subtype"].astype(str))))
+        aeon_note_update = gr.update(
+            value=f"> **Aeon not run:** cancer subtype was provided ({given}).",
+            visible=True,
+        )
     if all_aeon_results and not all_subtypes_known:
         combined_aeon_results = pd.concat(all_aeon_results, axis=1)
         combined_aeon_results.reset_index(inplace=True)
@@ -825,20 +991,42 @@ def analyze_slides(
         ]
         combined_aeon_results["Cancer Subtype"] = cancer_subtype_names
 
-        aeon_output_path = user_dir / f"aeon_results-{timestamp}.csv"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        aeon_output_path = user_dir / f"aeon_results-{timestamp}-{analysis_id[:8]}.csv"
         combined_aeon_results.to_csv(aeon_output_path)
 
         combined_aeon_results = gr.update(value=combined_aeon_results, visible=True)
-        aeon_note_update = gr.update(visible=True)
+        aeon_note_update = gr.update(value=AEON_NOTE, visible=True)
         aeon_output = gr.DownloadButton(value=aeon_output_path, visible=True)
 
     # Convert Oncotree codes to names for display
     paladin_output = gr.DownloadButton(visible=False)
     paladin_note_update = gr.update(visible=False)
     if len(combined_paladin_results) > 0:
+        # MSI-high slides skip their MSS-specific biomarkers by design; say so,
+        # otherwise a lone MSI_TYPE row looks like a failed analysis.
+        msi_notes = []
+        msi_rows = combined_paladin_results[
+            combined_paladin_results["Biomarker"] == "MSI_TYPE"
+        ]
+        for _, msi in msi_rows.iterrows():
+            score = pd.to_numeric(msi["Prob. Present"], errors="coerce")
+            if pd.notna(score) and score >= 0.5:
+                where = msi["Slide"] if "Slide" in msi else msi["Cancer Subtype"]
+                msi_notes.append(
+                    f"> **MSI-high ({score:.2f}) for {where}:** MSS-specific "
+                    "biomarkers were not run."
+                )
+            elif pd.isna(score):
+                where = msi["Slide"] if "Slide" in msi else msi["Cancer Subtype"]
+                msi_notes.append(
+                    f"> **MSI status unknown for {where}:** the MSI model failed, "
+                    "so MSS-specific biomarkers were not run."
+                )
+
+        subtype_codes = combined_paladin_results["Cancer Subtype"].copy()
         cancer_subtype_names = [
-            f"{get_oncotree_code_name(code)} ({code})"
-            for code in combined_paladin_results["Cancer Subtype"]
+            f"{get_oncotree_code_name(code)} ({code})" for code in subtype_codes
         ]
         combined_paladin_results["Cancer Subtype"] = cancer_subtype_names
 
@@ -850,10 +1038,42 @@ def analyze_slides(
             "Prob. Present"
         ].round(3)
 
-        paladin_output_path = user_dir / f"paladin_results-{timestamp}.csv"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        paladin_output_path = (
+            user_dir / f"paladin_results-{timestamp}-{analysis_id[:8]}.csv"
+        )
         combined_paladin_results.to_csv(paladin_output_path, index=False)
         paladin_output = gr.DownloadButton(value=paladin_output_path, visible=True)
-        paladin_note_update = gr.update(visible=True)
+
+        # Models that failed have no probability: keep them out of the table
+        # (blank in the CSV) and say so, rather than letting them vanish.
+        failed = combined_paladin_results["Prob. Present"].isna()
+        failure_notes = []
+        if failed.any():
+            names = ", ".join(combined_paladin_results.loc[failed, "Biomarker"])
+            failure_notes.append(
+                f"> ⚠️ **{int(failed.sum())} biomarker model(s) failed to run** "
+                f"and are not shown (blank in the CSV): {names}. Please re-run "
+                "the analysis; if it persists, report it."
+            )
+            logger.warning(f"Paladin models failed: {names}")
+
+        paladin_note_update = gr.update(
+            value="\n\n".join(
+                [
+                    PALADIN_NOTE,
+                    *([stopped_note] if stopped_note else []),
+                    *failure_notes,
+                    *msi_notes,
+                    f"<small>Run info: {format_provenance(run_provenance)}</small>",
+                ]
+            ),
+            visible=True,
+        )
+        # The CSV keeps full subtype names; the table shows the OncoTree code
+        # (the full name is in the Aeon table) so rows stay one line high.
+        combined_paladin_results["Cancer Subtype"] = subtype_codes.values
+        combined_paladin_results = combined_paladin_results[~failed.values]
 
     progress(1.0, desc="All done!")
 

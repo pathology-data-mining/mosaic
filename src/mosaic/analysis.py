@@ -321,6 +321,24 @@ def _run_paladin_inference(
     return paladin_results
 
 
+def resolve_cancer_subtype_code(cancer_subtype, cancer_subtype_name_map):
+    """Map a user-supplied cancer subtype (display name or OncoTree code) to
+    its OncoTree code.
+
+    Raises:
+        ValueError: If the value is neither a known display name nor a code;
+            otherwise Paladin would silently find no biomarker panel.
+    """
+    if cancer_subtype in cancer_subtype_name_map:
+        return cancer_subtype_name_map[cancer_subtype]
+    if cancer_subtype in cancer_subtype_name_map.values():
+        return cancer_subtype
+    raise ValueError(
+        f"Unrecognised cancer subtype {cancer_subtype!r}. Use 'Unknown' (to "
+        "infer it with Aeon) or a supported OncoTree code or name."
+    )
+
+
 def _validate_aeon_metadata(cancer_subtype, sex):
     """Ensure required metadata is present when Aeon inference is needed.
 
@@ -504,7 +522,9 @@ def _run_inference_pipeline_impl(
                 timings=timings,
             )
         else:
-            cancer_subtype_code = cancer_subtype_name_map.get(cancer_subtype)
+            cancer_subtype_code = resolve_cancer_subtype_code(
+                cancer_subtype, cancer_subtype_name_map
+            )
             aeon_results = pd.DataFrame(
                 {
                     "Cancer Subtype": [cancer_subtype_code],
@@ -777,7 +797,9 @@ def _run_inference_pipeline_with_models(
     else:
         # Cancer subtype is known, create synthetic Aeon results
         logger.info(f"Using known cancer subtype: {cancer_subtype}")
-        oncotree_code = cancer_subtype_name_map.get(cancer_subtype, cancer_subtype)
+        oncotree_code = resolve_cancer_subtype_code(
+            cancer_subtype, cancer_subtype_name_map
+        )
         aeon_results = pd.DataFrame(
             [(oncotree_code, 1.0)], columns=["Cancer Subtype", "Confidence"]
         )
@@ -973,7 +995,9 @@ def run_inference_from_features(
             timings=timings,
         )
     else:
-        oncotree_code = cancer_subtype_name_map.get(cancer_subtype, cancer_subtype)
+        oncotree_code = resolve_cancer_subtype_code(
+            cancer_subtype, cancer_subtype_name_map
+        )
         aeon_results = pd.DataFrame(
             [(oncotree_code, 1.0)], columns=["Cancer Subtype", "Confidence"]
         )

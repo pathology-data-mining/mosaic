@@ -13,6 +13,7 @@ maps) lives in ``mosaic.ui.pipeline`` and is re-exported here for backward
 compatibility.
 """
 
+import contextlib
 import os
 import tempfile
 import threading
@@ -33,8 +34,11 @@ from mosaic.ui.utils import (
     SEX_OPTIONS,
     SETTINGS_COLUMNS,
 )
+from mosaic import health, run_control
+from mosaic.gpu_queue import gpu_queue
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
+from mosaic.slide_validation import slide_read_error
 from mosaic.tcga import (
     download_results_from_hf,
     fetch_slide,
@@ -62,6 +66,46 @@ from mosaic.ui.pipeline import (  # noqa: F401
 current_dir = Path(__file__).parent.parent
 
 
+async def _healthz(_request):
+    """Liveness for monitors: 503 once the app is in an unrecoverable state."""
+    from starlette.responses import JSONResponse
+
+    from mosaic.build_info import get_provenance
+
+    body, status = health.health_report(gpu_queue.status())
+    body["mosaic_commit"] = _deployed_commit(get_provenance)
+    return JSONResponse(body, status_code=status)
+
+
+_DEPLOYED_COMMIT: list = []
+
+
+def _deployed_commit(get_provenance):
+    """GitHub commit of this deploy (cached: provenance runs git)."""
+    if not _DEPLOYED_COMMIT:
+        _DEPLOYED_COMMIT.append(get_provenance().get("mosaic_commit"))
+    return _DEPLOYED_COMMIT[0]
+
+
+@contextlib.asynccontextmanager
+async def _app_lifespan(app):
+    """Mount /healthz (and OAuth routes on HF Spaces) on the final app.
+
+    Gradio's launch() recreates the app, but the lifespan handler receives the
+    final App instance, so routes added here survive.
+    """
+    from starlette.routing import Route
+
+    app.routes[:0] = [Route("/healthz", _healthz, methods=["GET"])]
+    if IS_HF_SPACES:
+        from mosaic.ui.oauth import create_oauth_lifespan
+
+        async with create_oauth_lifespan(app):
+            yield
+    else:
+        yield
+
+
 def launch_gradio(server_name, server_port, share):
     # Initialize telemetry and log app start
     from mosaic.telemetry import TelemetryTracker
@@ -73,7 +117,9 @@ def launch_gradio(server_name, server_port, share):
     # Start downloading models in background
     _pipeline.start_background_model_download()
 
-    with gr.Blocks(title="Mosaic") as demo:
+    # delete_cache: hourly, drop Gradio's temporary uploads/outputs older than
+    # a day, so a public deployment does not slowly fill its disk.
+    with gr.Blocks(title="Mosaic", delete_cache=(3600, 86400)) as demo:
         user_dir_state = gr.State(None)
         slide_ids_state = gr.State(
             {}
@@ -470,8 +516,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 with gr.Row():
                     settings_input = gr.Dataframe(
                         headers=SETTINGS_COLUMNS,
-                        label="Current Settings (editable for multiple slides)",
+                        label=(
+                            "Per-slide settings: edit a cell to change one slide; "
+                            "changing a dropdown above sets that column for all slides"
+                        ),
                         datatype=["str"] * len(SETTINGS_COLUMNS),
+                        wrap=True,
                         visible=False,
                         interactive=True,
                         static_columns="Slide",
@@ -488,6 +538,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 with gr.Row():
                     clear_button = gr.Button("Clear")
                     analyze_button = gr.Button("Analyze", variant="primary")
+                    cancel_button = gr.Button("Cancel", variant="stop", visible=False)
             with gr.Column():
                 gr.Markdown(
                     """
@@ -509,10 +560,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     visible=False,
                     elem_id="aeon-results-table",
                 )
-                aeon_note = gr.Markdown(
-                    "> **Confidence (0–1):** Higher = more likely the correct diagnosis.",
-                    visible=False,
-                )
+                aeon_note = gr.Markdown(_pipeline.AEON_NOTE, visible=False)
                 aeon_download_button = gr.DownloadButton(
                     "Download Aeon Results as CSV",
                     label="Download Aeon Results",
@@ -530,16 +578,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     # Explicit datatype per column is required: without it
                     # Gradio's table freezes the browser after results arrive.
                     datatype=["str", "str", "str", "number", "str"],
-                    column_widths=["17%", "23%", "30%", "12%", "18%"],
+                    column_widths=["24%", "12%", "28%", "16%", "20%"],
+                    max_height=900,
                     wrap=True,
                     elem_id="paladin-results-table",
                 )
-                paladin_note = gr.Markdown(
-                    "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
-                    "Near 1.0 = likely present, near 0.0 = likely absent. "
-                    "**Weights:** which Paladin models produced each prediction.",
-                    visible=False,
-                )
+                paladin_note = gr.Markdown(_pipeline.PALADIN_NOTE, visible=False)
                 paladin_download_button = gr.DownloadButton(
                     "Download Paladin Results as CSV",
                     label="Download Paladin Results",
@@ -741,6 +785,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 
                 for file in files:
                     try:
+                        path = file.name if hasattr(file, "name") else str(file)
+                        error = slide_read_error(path)
+                        if error:
+                            # Don't store unreadable files; analysis reports it.
+                            gr.Warning(error)
+                            continue
                         # Save slide to user storage
                         slide_id, _ = save_uploaded_slide(username, file)
 
@@ -1201,6 +1251,11 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             )
 
         analyze_button.click(
+            lambda: gr.update(visible=True),
+            outputs=[cancel_button],
+            queue=False,
+        )
+        analyze_event = analyze_button.click(
             analyze_with_tcga_support,
             inputs=[
                 input_mode,
@@ -1232,7 +1287,34 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 clear_button,
             ],
             queue=True,
+            # More than the GPU slots: cached results return without waiting,
+            # and runs needing the GPU wait in gpu_queue, which reports their
+            # position (Gradio's own queue gives no estimate).
+            concurrency_limit=gpu_queue.slots + gpu_queue.max_waiting,
+            concurrency_id="analyze",
             show_progress_on=paladin_output_table,
+        )
+        analyze_event.then(
+            lambda: gr.update(visible=False),
+            outputs=[cancel_button],
+            queue=False,
+        )
+
+        def cancel_analysis(request: gr.Request):
+            """Stop this session's run; the worker thread sees the flag."""
+            if run_control.cancel_session(request.session_hash if request else None):
+                gr.Info("Analysis cancelled.")
+            return (
+                gr.update(visible=False),
+                gr.update(interactive=True),
+                gr.update(interactive=True),
+            )
+
+        cancel_button.click(
+            cancel_analysis,
+            outputs=[cancel_button, analyze_button, clear_button],
+            cancels=[analyze_event],
+            queue=False,
         )
         settings_input.change(
             lambda df: validate_settings(
@@ -1508,9 +1590,17 @@ This tool is for research purposes only and not approved for clinical diagnosis.
     # Start heartbeat thread for telemetry (every 5 minutes)
     # Also uploads telemetry on each heartbeat to ensure data is saved before HF Spaces sleep
     def heartbeat_worker():
+        from mosaic.maintenance import reap_ephemeral
+
         while not _pipeline.is_shutdown_requested():
             time.sleep(tracker.config.heartbeat_interval_sec)
             tracker.log_heartbeat()
+            try:
+                reap_ephemeral()  # stale per-session result folders
+            except Exception as e:  # pylint: disable=broad-except
+                logger.warning(f"Session cleanup failed: {e}")
+            # Restart (when supervised) if an analysis is stuck on the GPU.
+            health.check_wedged(gpu_queue.status())
             # Upload telemetry on each heartbeat to avoid data loss when HF Spaces goes to sleep
             # (atexit handlers may not run when the container is frozen/killed)
             tracker.upload_to_hf()
@@ -1521,11 +1611,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
     # On HF Spaces, mount custom OAuth routes via the lifespan protocol.
     # Gradio's launch() recreates the app, but the lifespan handler receives
     # the final App instance, so routes added there survive.
-    launch_kwargs = {}
-    if IS_HF_SPACES:
-        from mosaic.ui.oauth import create_oauth_lifespan
-
-        launch_kwargs["app_kwargs"] = {"lifespan": create_oauth_lifespan}
+    launch_kwargs = {"app_kwargs": {"lifespan": _app_lifespan}}
 
     demo.launch(
         server_name=server_name,
@@ -1533,5 +1619,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
         server_port=server_port,
         show_error=True,
         favicon_path=current_dir / "favicon.svg",
+        # Reject oversized uploads before they land on disk.
+        max_file_size=os.environ.get("MOSAIC_MAX_UPLOAD_SIZE", "5gb"),
         **launch_kwargs,
     )

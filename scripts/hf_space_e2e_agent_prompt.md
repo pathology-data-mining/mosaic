@@ -23,7 +23,9 @@ Do not restart or otherwise modify the Space yourself.
 
 ## 3. Diagnose (only if the check failed)
 
-Classify as one of: HF infra, build error, app error, model regression,
+Classify as one of: HF infra, build error, app error, app unhealthy (the app
+reports itself broken at /healthz: fatal CUDA error or a wedged analysis; it
+restarts itself, so check whether it recovered), model regression,
 UI regression, external (GDC), harness (the check itself is broken).
 Useful evidence:
 - `curl -s https://huggingface.co/api/spaces/raylim/mosaic/runtime` (stage, errorMessage)

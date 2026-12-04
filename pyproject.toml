@@ -32,7 +32,7 @@ dependencies = [
 [project.scripts]
 aeon_inference = "mosaic.inference.aeon:main"
 paladin_inference = "mosaic.inference.paladin:main"
-mosaic = "mosaic.gradio_app:main"
+mosaic = "mosaic.launcher:main"
 
 [dependency-groups]
 dev = [
@@ -70,10 +70,10 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# For local dev with SSH: uv pip install -e .
-# For Docker builds with token: GH_TOKEN=<token> uv pip install -e .
-# uv will fall back to git credential helper if ${GH_TOKEN} is empty
-paladin = { git = "https://github.com/kmboehm/paladin.git", rev = "main" }
+# Both are public HTTPS git sources (no token or SSH key needed), pinned to
+# exact revisions so a push upstream cannot change results; uv.lock records the
+# resolved commits and the Docker image installs with --frozen.
+paladin = { git = "https://github.com/kmboehm/paladin.git", rev = "3686f49e8cfe709694905056ccb39f8c9ea9f95b" }
 mussel-pathology = { git = "https://github.com/pathology-data-mining/Mussel.git", rev = "v1.6.0" }
 
 [tool.black]
@@ -88,4 +88,5 @@ python_functions = ["test_*"]
 addopts = "-v --cov=src/mosaic --cov-report=term-missing"
 markers = [
     "e2e: end-to-end browser tests (require GPU, models, and --e2e flag)",
+    "real_slide_check: run the readable-WSI check instead of the test stub",
 ]

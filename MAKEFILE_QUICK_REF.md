@@ -5,13 +5,16 @@
 ```bash
 # Setup
 make install-dev              # Install dev dependencies
+make install-p40              # Tesla P40 env (source-built torch)
 make help                     # Show all available commands
 
 # Testing
-make test                     # Run tests with coverage
-make test-fast                # Run tests quickly (no coverage)
+make test                     # Unit tests (with coverage) + integration tests
+make test-fast                # Unit tests quickly (no coverage)
+make test-integration         # Real Gradio server, mocked models
 make test-ui                  # Test UI components only
 make test-cli                 # Test CLI only
+make test-e2e                 # GPU end-to-end tests (--e2e)
 
 # Code Quality
 make format                   # Format code with black
@@ -61,13 +64,12 @@ make pre-commit-install
 make docker-build
 make docker-run
 
-# Process slides with Docker
-make docker-run-single SLIDE=my_slide.svs
-make docker-run-batch CSV=settings.csv
+# Process slides with Docker (the slide's / CSV's directory is mounted)
+make docker-run-single SLIDE=path/to/my_slide.svs
+make docker-run-batch CSV=path/to/settings.csv
 
-# Push to registry
-make docker-tag DOCKER_REGISTRY=myregistry.com/user
-make docker-push DOCKER_REGISTRY=myregistry.com/user
+# Push to registry (tags $(DOCKER_REGISTRY)/$(DOCKER_IMAGE_NAME):$(DOCKER_TAG))
+make docker-push DOCKER_REGISTRY=myregistry.com
 ```
 
 ## CI/CD
@@ -85,9 +87,8 @@ make ci-docker                # Build Docker for CI
 - Use `make test-specific TEST=path/to/test` for debugging
 - Use `make test-verbose` to see print statements
 - Use `make info` to see project information
-- Set environment variables to customize Docker:
+- Customize Docker with `DOCKER_IMAGE_NAME`, `DOCKER_TAG` and `DOCKER_REGISTRY` (command line or environment):
   ```bash
-  export DOCKER_REGISTRY=myregistry.com/user
-  export DOCKER_TAG=v1.0.0
-  make docker-build
+  make docker-build-no-cache DOCKER_TAG=v1.0.0
+  make docker-push DOCKER_REGISTRY=myregistry.com DOCKER_TAG=v1.0.0
   ```

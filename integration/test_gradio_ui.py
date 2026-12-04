@@ -159,14 +159,14 @@ class TestAnalysisPipeline:
     @pytest.fixture(scope="class")
     def mock_results(self):
         mask = Image.new("RGB", (100, 100), color="red")
-        aeon = pd.DataFrame({"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}).set_index(
-            "Cancer Subtype"
-        )
+        aeon = pd.DataFrame(
+            {"Cancer Subtype": ["LUAD"], "Confidence": [0.95]}
+        ).set_index("Cancer Subtype")
         paladin = pd.DataFrame(
             {
                 "Cancer Subtype": ["LUAD"],
                 "Biomarker": ["TP53"],
-                "Score": [0.85],
+                "Prob. Present": [0.85],
             }
         )
         return (mask, aeon, paladin)
@@ -185,6 +185,12 @@ class TestAnalysisPipeline:
             patch("mosaic.ui.pipeline.load_all_models", return_value=MagicMock()),
             patch("mosaic.ui.pipeline.save_analysis_results"),
             patch("mosaic.ui.pipeline.load_analysis_results", return_value=None),
+            # Models are mocked here, so the fake slide is not a real WSI
+            patch("mosaic.ui.pipeline.slide_read_error", return_value=None),
+            patch(
+                "mosaic.ui.pipeline.get_oncotree_code_name",
+                side_effect=lambda code: f"Name {code}",
+            ),
         ):
             client = Client(gradio_server["url"], verbose=False)
 
@@ -237,6 +243,26 @@ class TestAnalysisPipeline:
 # ---------------------------------------------------------------------------
 
 
+# Positions in the analyze API's outputs (the user-dir state and the two
+# buttons are not part of the API response).
+(
+    OUT_SETTINGS,
+    OUT_MASKS,
+    OUT_AEON,
+    OUT_AEON_NOTE,
+    OUT_AEON_DL,
+    OUT_PALADIN,
+    OUT_PALADIN_NOTE,
+    OUT_PALADIN_DL,
+) = range(8)
+N_OUTPUTS = 8
+
+
+def _table(out):
+    """Unwrap a table output, which may come as a gr.update(...) dict."""
+    return out["value"] if isinstance(out, dict) and "__type__" in out else out
+
+
 class TestE2EAnalysis:
     """True end-to-end analysis: upload a slide, run the pipeline, verify results.
 
@@ -273,7 +299,7 @@ class TestE2EAnalysis:
             {
                 "Cancer Subtype": [self.CANCER_SUBTYPE] * len(self.BIOMARKERS),
                 "Biomarker": self.BIOMARKERS,
-                "Score": [0.85, 0.72, 0.63],
+                "Prob. Present": [0.85, 0.72, 0.63],
             }
         )
         return (mask, aeon_df, paladin_df)
@@ -286,6 +312,8 @@ class TestE2EAnalysis:
             patch("mosaic.ui.pipeline.load_all_models", return_value=MagicMock()),
             patch("mosaic.ui.pipeline.save_analysis_results"),
             patch("mosaic.ui.pipeline.load_analysis_results", return_value=None),
+            # Models are mocked here, so the fake slide is not a real WSI
+            patch("mosaic.ui.pipeline.slide_read_error", return_value=None),
             patch(
                 "mosaic.ui.pipeline.get_oncotree_code_name",
                 side_effect=lambda code: f"Mock {code}",
@@ -326,16 +354,16 @@ class TestE2EAnalysis:
         # result is a 6-tuple: (settings, masks, aeon, aeon_dl, paladin, paladin_dl)
         return result
 
-    def test_returns_six_outputs(self, e2e_result):
+    def test_returns_expected_outputs(self, e2e_result):
         """Analysis returns exactly the expected number of output components."""
-        assert len(e2e_result) == 6, (
-            f"Expected 6 outputs (settings, masks, aeon, aeon_dl, paladin, paladin_dl), "
-            f"got {len(e2e_result)}"
+        assert len(e2e_result) == N_OUTPUTS, (
+            f"Expected {N_OUTPUTS} outputs (settings, masks, aeon, aeon_note, "
+            f"aeon_dl, paladin, paladin_note, paladin_dl), got {len(e2e_result)}"
         )
 
     def test_aeon_results_contain_cancer_subtype(self, e2e_result):
         """Aeon output DataFrame contains a Cancer Subtype column with a result."""
-        _, _, aeon_out, _, _, _ = e2e_result
+        aeon_out = e2e_result[OUT_AEON]
         # When all_subtypes_known=False, Gradio returns a gr.update dict:
         # {"visible": True, "value": {"headers": [...], "data": [...]}, "__type__": "update"}
         # When it's a plain DataFrame it comes as {"headers": [...], "data": [...]}
@@ -345,28 +373,30 @@ class TestE2EAnalysis:
         assert any(
             "cancer" in h.lower() or "subtype" in h.lower() for h in headers
         ), f"Expected a Cancer Subtype column, got headers: {headers}"
-        assert len(aeon_value.get("data", [])) >= 1, "Aeon results should have at least one row"
+        assert (
+            len(aeon_value.get("data", [])) >= 1
+        ), "Aeon results should have at least one row"
 
     def test_aeon_predicts_correct_cancer_type(self, e2e_result):
         """Aeon output contains the mocked cancer subtype (LUAD)."""
-        _, _, aeon_out, _, _, _ = e2e_result
+        aeon_out = e2e_result[OUT_AEON]
         aeon_value = aeon_out.get("value", aeon_out)
         all_values = [str(v) for row in aeon_value["data"] for v in row]
-        assert any(self.CANCER_SUBTYPE in v for v in all_values), (
-            f"Expected '{self.CANCER_SUBTYPE}' in aeon results, got: {aeon_value['data']}"
-        )
+        assert any(
+            self.CANCER_SUBTYPE in v for v in all_values
+        ), f"Expected '{self.CANCER_SUBTYPE}' in aeon results, got: {aeon_value['data']}"
 
     def test_paladin_results_contain_biomarkers(self, e2e_result):
         """Paladin output DataFrame contains biomarker predictions."""
-        _, _, _, _, paladin_out, _ = e2e_result
+        paladin_out = _table(e2e_result[OUT_PALADIN])
         assert paladin_out is not None, "Paladin results should not be None"
-        assert len(paladin_out.get("data", [])) >= 1, (
-            "Paladin results should have at least one row"
-        )
+        assert (
+            len(paladin_out.get("data", [])) >= 1
+        ), "Paladin results should have at least one row"
 
     def test_paladin_predicts_expected_biomarkers(self, e2e_result):
         """Paladin output contains the mocked biomarker scores."""
-        _, _, _, _, paladin_out, _ = e2e_result
+        paladin_out = _table(e2e_result[OUT_PALADIN])
         all_values = [str(v) for row in paladin_out["data"] for v in row]
         found = [b for b in self.BIOMARKERS if any(b in v for v in all_values)]
         assert found, (
@@ -376,14 +406,14 @@ class TestE2EAnalysis:
 
     def test_slide_mask_is_returned(self, e2e_result):
         """Mask gallery contains an image for the analysed slide."""
-        _, masks_out, _, _, _, _ = e2e_result
+        masks_out = e2e_result[OUT_MASKS]
         # Gallery output is a list of image paths / dicts
         assert masks_out is not None, "Masks gallery should not be None"
         assert len(masks_out) >= 1, "At least one mask image should be returned"
 
     def test_download_buttons_are_populated(self, e2e_result):
         """Aeon and Paladin download buttons have a file path after analysis."""
-        _, _, _, aeon_dl, _, paladin_dl = e2e_result
+        aeon_dl, paladin_dl = e2e_result[OUT_AEON_DL], e2e_result[OUT_PALADIN_DL]
         assert aeon_dl is not None, "Aeon download button should be populated"
         assert paladin_dl is not None, "Paladin download button should be populated"
 
@@ -411,7 +441,9 @@ class TestUploadRegression:
         path = d / "regression_slide.svs"
         from PIL import Image
 
-        Image.new("RGB", (128, 128), color=(200, 180, 160)).save(str(path), format="TIFF")
+        Image.new("RGB", (128, 128), color=(200, 180, 160)).save(
+            str(path), format="TIFF"
+        )
         return path
 
     def test_upload_handler_does_not_clear_input_slides(self, client, fake_slide):
@@ -423,7 +455,10 @@ class TestUploadRegression:
         """
         from gradio_client import handle_file
 
-        with patch("mosaic.user_storage.save_uploaded_slide", side_effect=Exception("no storage")):
+        with patch(
+            "mosaic.user_storage.save_uploaded_slide",
+            side_effect=Exception("no storage"),
+        ):
             result = client.predict(
                 files=[handle_file(str(fake_slide))],
                 session_id="",
@@ -436,7 +471,10 @@ class TestUploadRegression:
         # remain visible.  Any other truthy value (list, dict with "value" key, etc.)
         # would replace the component and clear the upload.
         slides_update = result
-        assert isinstance(slides_update, dict) and slides_update.get("__type__") == "update", (
+        assert (
+            isinstance(slides_update, dict)
+            and slides_update.get("__type__") == "update"
+        ), (
             f"handle_slide_upload should return gr.skip() (got {slides_update!r}). "
             "Returning anything else clears the upload component."
         )

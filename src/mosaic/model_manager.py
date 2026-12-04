@@ -14,6 +14,11 @@ from loguru import logger
 
 from mosaic.data_directory import get_data_directory
 from mosaic.hardware import IS_T4_GPU, GPU_NAME
+from mosaic.model_versions import (
+    MODEL_REPO,
+    MODEL_REPO_REVISION,
+    OPTIMUS_MODEL_PATH,
+)
 from mussel.models import ModelType, get_model_factory
 
 
@@ -182,10 +187,10 @@ def load_all_models(
         logger.info(f"  GPU memory: {mem:.2f} GB")
 
     # Load Optimus model from Hugging Face Hub
-    logger.info("Loading Optimus model from bioptimus/H-optimus-0...")
+    logger.info(f"Loading Optimus model from {OPTIMUS_MODEL_PATH}...")
     optimus_factory = get_model_factory(ModelType.OPTIMUS)
     optimus_model = optimus_factory.get_model(
-        model_path="hf-hub:bioptimus/H-optimus-0",
+        model_path=OPTIMUS_MODEL_PATH,
         use_gpu=use_gpu,
         gpu_device_id=0 if use_gpu else None,
     )
@@ -250,6 +255,10 @@ def load_all_models(
         device=device,
     )
 
+    # Loading leaves temporary CPU copies of the weights in glibc's heap.
+    from mosaic.health import release_memory
+
+    release_memory()
     return cache
 
 
@@ -304,9 +313,12 @@ def load_paladin_model_for_inference(
             relative_path = Path(str(model_path).removeprefix("data/"))
 
         downloaded_path = hf_hub_download(
-            repo_id="PDM-Group/paladin-aeon-models",
+            repo_id=MODEL_REPO,
+            revision=MODEL_REPO_REVISION,
             filename=str(relative_path),
-            cache_dir=data_dir.parent.parent,  # Use HF cache directory
+            # data_dir is <hub>/models--org--repo/snapshots/<rev>; the HF cache
+            # root is three levels up (two levels nested a second cache inside).
+            cache_dir=data_dir.parent.parent.parent,
         )
         model_path = Path(downloaded_path)
         logger.info(f"  ✓ Downloaded to: {model_path}")

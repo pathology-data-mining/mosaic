@@ -1,5 +1,7 @@
 """Unit tests for mosaic.inference.aeon module."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
@@ -62,3 +64,66 @@ class TestAeonConstants:
 
         assert isinstance(NUM_WORKERS, int)
         assert NUM_WORKERS > 0
+
+
+class TestRunWithModel:
+    """Aeon inference math with a stub model and the real class list."""
+
+    DATA = Path(__file__).resolve().parents[2] / "data"
+
+    def _run(self, monkeypatch, sex=None, tissue_site_idx=None, metastatic=False):
+        import json
+
+        import torch
+
+        from mosaic.inference import aeon
+
+        monkeypatch.setattr(aeon, "get_data_directory", lambda: self.DATA)
+        hist = json.loads(
+            (self.DATA / "metadata" / "target_dict.tsv").read_text().replace("'", '"')
+        )["histologies"]
+        seen = {}
+
+        class StubAeon(torch.nn.Module):
+            def forward(self, batch):
+                seen.update(batch)
+                logits = torch.zeros(1, len(hist))
+                logits[0, hist.index("CUP")] = 50.0  # dropped class: must be masked
+                logits[0, hist.index("HGSOC")] = 5.0
+                logits[0, hist.index("LUAD")] = 3.0
+                return {
+                    "logits": logits,
+                    "whole_part_representation": torch.zeros(1, 8),
+                }
+
+        df, emb = aeon.run_with_model(
+            np.random.rand(30, 768).astype(np.float32),
+            StubAeon(),
+            torch.device("cpu"),
+            metastatic=metastatic,
+            num_workers=0,
+            sex=sex,
+            tissue_site_idx=tissue_site_idx,
+        )
+        return df, seen, hist
+
+    def test_probabilities_sorted_and_dropped_classes_masked(self, monkeypatch):
+        df, _, hist = self._run(monkeypatch)
+        assert list(df.columns) == ["Cancer Subtype", "Confidence"]
+        assert len(df) == len(hist)
+        assert abs(df["Confidence"].sum() - 1.0) < 1e-5
+        assert df["Confidence"].is_monotonic_decreasing
+        assert df.iloc[0]["Cancer Subtype"] == "HGSOC"
+        conf = dict(zip(df["Cancer Subtype"], df["Confidence"]))
+        assert conf["CUP"] < 1e-6
+
+    def test_sex_and_tissue_site_reach_the_model(self, monkeypatch):
+        _, seen, _ = self._run(monkeypatch, sex=0, tissue_site_idx=5, metastatic=True)
+        # Male encodes to 0 and must still be passed (one-hot), not dropped
+        assert seen["SEX"].tolist()[0] == [1.0, 0.0, 0.0]
+        assert seen["TISSUE_SITE"][0].argmax().item() == 5
+        assert seen["site"] == ["Metastasis"]
+
+    def test_no_metadata_inputs_when_not_given(self, monkeypatch):
+        _, seen, _ = self._run(monkeypatch)
+        assert "SEX" not in seen and "TISSUE_SITE" not in seen

@@ -26,6 +26,13 @@ def pytest_addoption(parser):
         "(e.g. http://tllihpcgpu4:7860). Skips model loading wait.",
     )
     parser.addoption(
+        "--update-golden",
+        action="store_true",
+        default=False,
+        help="Rewrite tests/e2e/golden/*.json from this run instead of comparing "
+        "(after an intended change to models, dependencies or the pipeline)",
+    )
+    parser.addoption(
         "--expected-cancer-type",
         default=None,
         help="Override expected top Aeon cancer type for the test slide "

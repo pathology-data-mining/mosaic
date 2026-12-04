@@ -20,7 +20,11 @@ import torch
 from loguru import logger
 from torch.utils.data import DataLoader
 
-from mosaic.inference.data import SiteType, TileFeatureTensorDataset
+from mosaic.inference.data import (
+    DEFAULT_N_MAX_TILES,
+    SiteType,
+    TileFeatureTensorDataset,
+)
 from mosaic.data_directory import PALADIN_ATS_MODEL_MAP
 from mosaic.settings import (
     DEFAULT_PALADIN_WEIGHTS,
@@ -161,7 +165,7 @@ def run_model_with_preloaded(device, dataset, model, num_workers, batch_size) ->
         device: Torch device (CPU or CUDA)
         dataset: TileFeatureTensorDataset containing the features
         model: Pre-loaded Paladin model (torch.nn.Module)
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         batch_size: Batch size for inference
 
     Returns:
@@ -171,7 +175,13 @@ def run_model_with_preloaded(device, dataset, model, num_workers, batch_size) ->
     model.eval()
 
     dataloader = DataLoader(
-        dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        # Features are already in memory: worker processes (forks of the
+        # whole app) only add start-up time and memory. num_workers is kept
+        # in the signature for compatibility but no longer used here.
+        num_workers=0,
     )
 
     batch = next(iter(dataloader))
@@ -196,7 +206,7 @@ def run_model(device, dataset, model_path: str, num_workers, batch_size) -> floa
         device: Torch device (CPU or CUDA)
         dataset: TileFeatureTensorDataset containing the features
         model_path: Path to the pickled Paladin model
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         batch_size: Batch size for inference
 
     Returns:
@@ -254,7 +264,7 @@ def run(
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
         paladin_weights: "ats" (default) or "subtype"; see load_model_map
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         use_cpu: Force CPU usage instead of GPU
 
     Returns:
@@ -277,7 +287,7 @@ def run(
     dataset = TileFeatureTensorDataset(
         tile_features=features,
         site_type=site,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
 
     device = torch.device(
@@ -296,6 +306,10 @@ def run(
         except Exception as exc:
             logger.error(
                 f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
+            )
+            # Keep a row with a missing probability so the failure is visible
+            results.append(
+                (cancer_subtype, target, float("nan"), weights_label(model_path))
             )
 
     elif model_map_path:
@@ -341,6 +355,18 @@ def run(
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target MSI_TYPE\n{exc}"
                     )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            float("nan"),
+                            weights_label(model_map[cancer_subtype]["MSI_TYPE"]),
+                        )
+                    )
+                    # MSS-specific models are only valid for MSS cases; with MSI
+                    # status unknown, skip them rather than report them ungated.
+                    continue
 
             for target, model in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above
@@ -357,6 +383,10 @@ def run(
                 except Exception as exc:
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
+                    )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (cancer_subtype, target, float("nan"), weights_label(model))
                     )
     df = pd.DataFrame(results, columns=RESULT_COLUMNS)
 
@@ -387,7 +417,7 @@ def run_with_models(
         model_map_path: Path to CSV file mapping subtypes/targets to model paths
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         paladin_weights: "ats" (default) or "subtype"; see load_model_map
 
     Returns:
@@ -412,7 +442,7 @@ def run_with_models(
     dataset = TileFeatureTensorDataset(
         tile_features=features,
         site_type=site,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
 
     device = model_cache.device
@@ -471,6 +501,18 @@ def run_with_models(
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target MSI_TYPE\n{exc}"
                     )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            "MSI_TYPE",
+                            float("nan"),
+                            weights_label(model_path),
+                        )
+                    )
+                    # MSS-specific models are only valid for MSS cases; with MSI
+                    # status unknown, skip them rather than report them ungated.
+                    continue
 
             for target, model_path_str in sorted(model_map[cancer_subtype].items()):
                 # Skip MSI_TYPE model, already run above
@@ -499,6 +541,15 @@ def run_with_models(
                 except Exception as exc:
                     logger.error(
                         f"Unable to run model for {cancer_subtype} target {target}\n{exc}"
+                    )
+                    # Keep a row with a missing probability so the failure is visible
+                    results.append(
+                        (
+                            cancer_subtype,
+                            target,
+                            float("nan"),
+                            weights_label(model_path),
+                        )
                     )
 
     df = pd.DataFrame(results, columns=RESULT_COLUMNS)

@@ -6,10 +6,17 @@ global cancer-subtype mappings used by both the CLI and UI.
 
 import pandas as pd
 from pathlib import Path
-from huggingface_hub import snapshot_download
+from huggingface_hub import hf_hub_download, snapshot_download
 from loguru import logger
 
 from mosaic.data_directory import set_data_directory
+from mosaic.model_versions import (
+    MODEL_REPO,
+    MODEL_REPO_REVISION,
+    OPTIMUS_FILES,
+    OPTIMUS_REPO,
+    OPTIMUS_REVISION,
+)
 from mosaic.ui.pipeline import set_cancer_subtype_maps
 from mosaic.ui.utils import get_oncotree_code_name
 
@@ -35,7 +42,8 @@ def download_metadata():
         logger.info("Downloading metadata from HuggingFace Hub...")
         cache_dir = Path(
             snapshot_download(
-                repo_id="PDM-Group/paladin-aeon-models",
+                repo_id=MODEL_REPO,
+                revision=MODEL_REPO_REVISION,
                 allow_patterns=[
                     "*.csv",  # Model maps and metadata
                     "tissue_site_*",  # Tissue site mappings
@@ -77,7 +85,8 @@ def download_core_models():
     # Download CTransPath, Aeon, marker classifier, and metadata files
     # Include metadata to ensure all files are in same HF cache directory
     cache_dir = snapshot_download(
-        repo_id="PDM-Group/paladin-aeon-models",
+        repo_id=MODEL_REPO,
+        revision=MODEL_REPO_REVISION,
         allow_patterns=[
             "ctranspath.pth",
             "aeon_model.pkl",
@@ -91,16 +100,14 @@ def download_core_models():
     set_data_directory(str(cache_dir))
     logger.info(f"Core models downloaded to: {cache_dir}")
 
-    # Download Optimus model
-    logger.info("Downloading Optimus model (~1GB)...")
-    from mussel.models import ModelType, get_model_factory
-
-    optimus_factory = get_model_factory(ModelType.OPTIMUS)
-    _ = optimus_factory.get_model(
-        model_path="hf-hub:bioptimus/H-optimus-0",
-        use_gpu=False,
-        gpu_device_id=None,
-    )
+    # Download Optimus weights into the HF cache, where timm's
+    # "hf-hub:repo@revision" loader finds them. Only the files: building the
+    # model here (as before) held ~9 GB of host RAM just to warm the cache.
+    logger.info("Downloading Optimus model (~4.5GB)...")
+    for filename in OPTIMUS_FILES:
+        hf_hub_download(
+            repo_id=OPTIMUS_REPO, filename=filename, revision=OPTIMUS_REVISION
+        )
     logger.info("✓ Core models downloaded successfully")
 
 
@@ -121,7 +128,8 @@ def download_paladin_models(include_all: bool = False):
     if include_all:
         allow_patterns += ["paladin_redo/*.pkl", "paladin_ats/*.pkl"]
     cache_dir = snapshot_download(
-        repo_id="PDM-Group/paladin-aeon-models",
+        repo_id=MODEL_REPO,
+        revision=MODEL_REPO_REVISION,
         allow_patterns=allow_patterns,
     )
     # Update data directory to ensure models are found

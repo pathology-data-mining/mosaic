@@ -37,13 +37,20 @@ jobs:
       env:
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
       run: |
-        uv sync
+        uv lock --check  # uv.lock must match pyproject.toml (the image uses --frozen)
+        uv sync --locked
 
     - name: Run tests with coverage
       env:
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
       run: |
         make test-coverage
+
+    - name: Run integration tests (real Gradio server, mocked models)
+      env:
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      run: |
+        make test-integration
 
     - name: Generate coverage badge
       if: matrix.python-version == '3.10'

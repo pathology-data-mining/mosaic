@@ -97,3 +97,22 @@ sys.modules["loguru"] = MagicMock()
 
 # Import fixtures from test_fixtures.py to make them available to all tests
 pytest_plugins = ["tests.test_fixtures"]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _accept_fake_slides(request, monkeypatch):
+    """UI tests use made-up slide files; skip the readable-WSI check for them.
+
+    Tests that exercise the check itself opt out with
+    ``@pytest.mark.real_slide_check``.
+    """
+    if request.node.get_closest_marker("real_slide_check"):
+        return
+    try:
+        import mosaic.ui.pipeline as pipeline
+    except Exception:  # pylint: disable=broad-except
+        return
+    monkeypatch.setattr(pipeline, "slide_read_error", lambda path: None)

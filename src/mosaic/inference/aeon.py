@@ -15,6 +15,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from mosaic.inference.data import (
+    DEFAULT_N_MAX_TILES,
     SiteType,
     TileFeatureTensorDataset,
     encode_sex,
@@ -60,7 +61,7 @@ def run_with_model(
         device: torch.device for GPU/CPU placement
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         sex: Patient sex (0=Male, 1=Female), optional
         tissue_site_idx: Tissue site index (0-56), optional
 
@@ -102,10 +103,16 @@ def run_with_model(
         tile_features=features,
         sex=sex,
         tissue_site_idx=tissue_site_idx,
-        n_max_tiles=20000,
+        n_max_tiles=DEFAULT_N_MAX_TILES,
     )
     dataloader = DataLoader(
-        dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        # Features are already in memory: worker processes (forks of the
+        # whole app) only add start-up time and memory. num_workers is kept
+        # in the signature for compatibility but no longer used here.
+        num_workers=0,
     )
 
     results = []
@@ -162,7 +169,7 @@ def run(
         model_path: Path to the pickled Aeon model file
         metastatic: Whether the slide is from a metastatic site
         batch_size: Batch size for inference
-        num_workers: Number of workers for data loading
+        num_workers: Ignored (features are in memory; kept for compatibility)
         use_cpu: Force CPU usage instead of GPU
         sex: Patient sex (0=Male, 1=Female), optional
         tissue_site_idx: Tissue site index (0-56), optional

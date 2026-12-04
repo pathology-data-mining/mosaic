@@ -48,3 +48,62 @@ def test_log_runtime_build_info_emits_module_path(monkeypatch, mocker):
     assert "Runtime build info:" in message
     assert "build_sha=abc1234" in message
     assert "module_path=" in message
+
+
+def test_provenance_records_code_models_and_settings():
+    from mosaic.build_info import format_provenance, get_provenance
+    from mosaic.model_versions import MODEL_REPO, MODEL_REPO_REVISION
+
+    prov = get_provenance(paladin_weights="ats")
+    assert prov["mosaic_version"]
+    assert prov["models"][MODEL_REPO] == MODEL_REPO_REVISION
+    assert prov["paladin_weights"] == "ats"
+    assert prov["tile_subsample"]["seed"] == 0
+    assert prov["mussel"]["version"]
+    import json
+
+    json.dumps(prov)  # must be serialisable for run_metadata.json
+    assert MODEL_REPO_REVISION[:7] in format_provenance(prov)
+
+
+def test_provenance_prefers_injected_build_sha(monkeypatch):
+    from mosaic.build_info import get_provenance
+
+    monkeypatch.setenv("MOSAIC_BUILD_SHA", "abc1234def")
+    assert get_provenance()["mosaic_commit"] == "abc1234def"
+
+
+def test_space_deploy_commit_reports_its_source_commit(tmp_path, monkeypatch):
+    """Space repos hold deploy commits whose SHA is not on GitHub; results
+    must cite the GitHub commit from the Source-Commit trailer."""
+    import subprocess
+
+    from mosaic import build_info
+
+    src = "a" * 40
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        out = (
+            f"deploy: aaaaaaa feat\n\nSource-Commit: {src}\n"
+            if "log" in cmd
+            else "f" * 40 + "\n"
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert build_info._git_sha() == src
+
+
+def test_plain_checkout_reports_head(monkeypatch):
+    import subprocess
+
+    from mosaic import build_info
+
+    def fake_run(cmd, **kwargs):
+        out = "fix: something\n" if "log" in cmd else "b" * 40 + "\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert build_info._git_sha() == "b" * 40

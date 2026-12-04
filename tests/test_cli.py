@@ -525,3 +525,20 @@ class TestBatchCsvMode:
 
         # All slides from the normalized DataFrame should still be processed.
         assert mock_analyze.call_count == len(sample_settings_df)
+
+
+def test_run_metadata_written_with_provenance(tmp_path, cli_args_single):
+    """CLI output directories get run_metadata.json tracing results to code,
+    model revisions and settings."""
+    import json
+
+    from mosaic.cli.runners import _run_inputs, _write_run_metadata
+    from mosaic.model_versions import MODEL_REPO_REVISION
+
+    cli_args_single.paladin_weights = "subtype"
+    _write_run_metadata(tmp_path, cli_args_single, _run_inputs(cli_args_single))
+    meta = json.loads((tmp_path / "run_metadata.json").read_text())
+    assert meta["inputs"]["slide_path"] == cli_args_single.slide_path
+    assert meta["inputs"]["paladin_weights"] == "subtype"
+    assert meta["provenance"]["paladin_weights"] == "subtype"
+    assert MODEL_REPO_REVISION in meta["provenance"]["models"].values()

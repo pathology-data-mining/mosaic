@@ -19,6 +19,7 @@ sys.modules["mussel"] = MagicMock()
 sys.modules["mussel.models"] = MagicMock()
 sys.modules["mussel.utils"] = MagicMock()
 sys.modules["mussel.utils.segment"] = MagicMock()
+sys.modules["mussel.utils.feature_extract"] = MagicMock()
 sys.modules["mussel.cli"] = MagicMock()
 sys.modules["mussel.cli.tessellate"] = MagicMock()
 
@@ -86,3 +87,25 @@ def gradio_server():
 
     yield {"url": f"http://{host}:{port}", "port": port, "host": host}
     # Daemon thread exits automatically when the test process finishes.
+
+
+@pytest.fixture(autouse=True)
+def _reset_shared_runtime_state():
+    """The server is shared by the whole session: start every test with a
+    healthy app, an empty GPU queue and no registered runs."""
+    from mosaic import health, run_control
+    from mosaic.gpu_queue import gpu_queue
+
+    def reset():
+        health._reset_for_tests()
+        with run_control._lock:
+            run_control._by_session.clear()
+        with gpu_queue._cond:
+            gpu_queue._waiting.clear()
+            gpu_queue._running.clear()
+            gpu_queue._owners.clear()
+            gpu_queue._cond.notify_all()
+
+    reset()
+    yield
+    reset()
