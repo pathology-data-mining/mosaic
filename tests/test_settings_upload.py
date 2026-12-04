@@ -610,3 +610,15 @@ class TestSampleMetadataConflicts:
         assert len(conflicts) == 2
         assert any("Site Type" in c and "Primary" in c for c in conflicts)
         assert any("Tissue Site" in c for c in conflicts)
+
+
+def test_default_sample_ids_are_unique():
+    """Same-named slides must not be merged into one sample by default."""
+    from mosaic.settings import default_sample_ids
+
+    assert default_sample_ids(["a.svs", "b.svs"]) == ["a", "b"]
+    assert default_sample_ids(["slide.svs", "slide.svs", "slide.tiff"]) == [
+        "slide",
+        "slide_2",
+        "slide_3",
+    ]

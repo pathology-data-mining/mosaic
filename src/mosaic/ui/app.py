@@ -37,7 +37,11 @@ from mosaic.ui.utils import (
 from mosaic import health, run_control
 from mosaic.gpu_queue import gpu_queue
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    PALADIN_WEIGHTS_LABELS,
+    default_sample_ids,
+)
 from mosaic.slide_validation import slide_read_error
 from mosaic.tcga import (
     download_results_from_hf,
@@ -634,6 +638,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     ]
                 )
             df = pd.DataFrame(settings, columns=SETTINGS_COLUMNS)
+            df["Sample ID"] = default_sample_ids(list(df["Slide"]))
             return df
 
         def update_settings_column(settings_df, column_name, new_value):

@@ -45,7 +45,11 @@ from mosaic import health
 from mosaic.gpu_queue import GpuBusyError, format_wait, gpu_queue
 from mosaic import run_control
 from mosaic.run_control import AnalysisStopped, RunControl
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    default_sample_ids,
+    sample_metadata_conflicts,
+)
 
 
 def align_settings_to_slides(settings: pd.DataFrame, slide_names: list) -> pd.DataFrame:
@@ -352,6 +356,7 @@ def analyze_slides(
                 ]
             )
         settings_input = pd.DataFrame(settings, columns=SETTINGS_COLUMNS)
+        settings_input["Sample ID"] = default_sample_ids(list(settings_input["Slide"]))
     elif len(slides) == 1 and len(settings_input) == 1:
         # With one slide the settings table (and settings-CSV upload) is hidden,
         # so the dropdowns are the only source of settings. Each dropdown change
