@@ -309,6 +309,38 @@ def get_slide_path(username: str, slide_id: str) -> Optional[Path]:
     return None
 
 
+def get_slide_download_path(username: str, slide_id: str) -> Optional[Path]:
+    """Get a path to the slide that carries its original filename.
+
+    Slides are stored as ``<uuid><ext>``; a download should arrive under the
+    name the user uploaded. The returned file is a hard link (a copy if the
+    filesystem refuses links) in ``downloads/<uuid>/``, removed again when
+    the slide is deleted.
+
+    Args:
+        username: Username
+        slide_id: Slide ID
+
+    Returns:
+        Path named after the original filename, or None if the slide is missing
+    """
+    slide_path = get_slide_path(username, slide_id)
+    if slide_path is None:
+        return None
+
+    metadata = _load_slide_metadata(username)
+    name = Path(metadata[slide_id].original_filename).name or slide_path.name
+    link_dir = get_user_storage_dir(username) / "downloads" / slide_id
+    link_dir.mkdir(parents=True, exist_ok=True)
+    link = link_dir / name
+    if not link.exists():
+        try:
+            os.link(slide_path, link)
+        except OSError:
+            shutil.copy2(slide_path, link)
+    return link
+
+
 def delete_user_slide(username: str, slide_id: str) -> bool:
     """Delete a slide and all associated results.
 
@@ -336,6 +368,7 @@ def delete_user_slide(username: str, slide_id: str) -> bool:
     except Exception as e:
         logger.error(f"Failed to delete slide file {slide_id}: {e}")
         return False
+    shutil.rmtree(user_dir / "downloads" / slide_id, ignore_errors=True)
 
     # Delete associated results (import here to avoid circular dependency)
     try:
@@ -359,8 +392,10 @@ def delete_user_slide(username: str, slide_id: str) -> bool:
 def find_slide_by_name(username: str, name: str) -> Optional[str]:
     """Find a slide UUID by original filename or filename stem.
 
-    Searches for an exact filename match first, then tries stem match,
-    then falls back to treating the input as a UUID.
+    A slide UUID wins, so a selection from the My Files table always names
+    one exact slide. Otherwise the first exact filename match is used, then
+    the first stem match; with duplicate filenames that is ambiguous, which
+    is why the table shows UUIDs.
 
     Args:
         username: Username
@@ -371,6 +406,9 @@ def find_slide_by_name(username: str, name: str) -> Optional[str]:
     """
     metadata = _load_slide_metadata(username)
 
+    if name in metadata:
+        return name
+
     # Try exact filename match
     for slide_id, meta in metadata.items():
         if meta.original_filename == name:
@@ -380,10 +418,6 @@ def find_slide_by_name(username: str, name: str) -> Optional[str]:
     for slide_id, meta in metadata.items():
         if Path(meta.original_filename).stem == name:
             return slide_id
-
-    # Try as UUID (backward compat)
-    if name in metadata:
-        return name
 
     return None
 
