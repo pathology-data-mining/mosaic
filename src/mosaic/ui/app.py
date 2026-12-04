@@ -66,6 +66,9 @@ from mosaic.ui.pipeline import (  # noqa: F401
 current_dir = Path(__file__).parent.parent
 
 
+TCGA_FETCH_CONCURRENCY = int(os.environ.get("MOSAIC_TCGA_FETCH_CONCURRENCY", "4"))
+
+
 async def _healthz(_request):
     """Liveness for monitors: 503 once the app is in an unrecoverable state."""
     from starlette.responses import JSONResponse
@@ -947,6 +950,11 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 settings_input,
                 settings_csv,
             ],
+            # Fetching is network-bound, not GPU-bound: with the default limit
+            # (1 on a T4) one slow GDC download blocked every user's fetch.
+            # Downloads of the same slide are serialized in tcga.py.
+            concurrency_limit=TCGA_FETCH_CONCURRENCY,
+            concurrency_id="tcga_fetch",
         )
 
         # Hidden textbox that carries the localStorage session ID into

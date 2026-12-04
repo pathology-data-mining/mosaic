@@ -529,12 +529,12 @@ class TestGDCAPIIntegration:
             mock_cached.return_value = None
             mock_metadata.return_value = {
                 "file_name": "slide.svs",
-                "file_size": 100,
+                "file_size": 12,
             }
 
             # Mock the download response
             mock_response = MagicMock()
-            mock_response.headers = {"content-length": "100"}
+            mock_response.headers = {"content-length": "12"}
             mock_response.iter_content.return_value = [b"test content"]
             mock_request.return_value = mock_response
 
@@ -1665,3 +1665,84 @@ def test_cache_writes_leave_no_temp_files(tmp_path):
         "slide_mask.png",
     ]
     assert load_analysis_results("u1", "h1", cache_dir=tmp_path) is not None
+
+
+class TestSlideDownloadSafety:
+    """Concurrent fetches and interrupted downloads must never leave a
+    truncated slide that later fetches treat as cached."""
+
+    def _response(self, chunks, started=None, release=None):
+        response = MagicMock()
+        response.headers = {}
+
+        def stream(chunk_size):
+            for i, chunk in enumerate(chunks):
+                if i == 1 and started is not None:
+                    started.set()
+                    release.wait(10)
+                yield chunk
+
+        response.iter_content.side_effect = stream
+        return response
+
+    def test_partial_download_is_not_cached(self, tmp_path):
+        import threading
+
+        started, release = threading.Event(), threading.Event()
+        meta = {"file_name": "slide.svs", "file_size": 6}
+        with (
+            patch("mosaic.tcga.get_slide_metadata", return_value=meta),
+            patch(
+                "mosaic.tcga._make_request_with_retry",
+                return_value=self._response([b"abc", b"def"], started, release),
+            ),
+        ):
+            t = threading.Thread(target=fetch_slide_by_uuid, args=("u1", tmp_path))
+            t.start()
+            assert started.wait(10)
+            assert get_cached_slide_path("u1", tmp_path) is None  # mid-download
+            release.set()
+            t.join(10)
+        assert get_cached_slide_path("u1", tmp_path).read_bytes() == b"abcdef"
+
+    def test_truncated_download_fails_and_leaves_nothing(self, tmp_path):
+        meta = {"file_name": "slide.svs", "file_size": 100}
+        with (
+            patch("mosaic.tcga.get_slide_metadata", return_value=meta),
+            patch(
+                "mosaic.tcga._make_request_with_retry",
+                return_value=self._response([b"abc"]),
+            ),
+            pytest.raises(GDCNetworkError, match="incomplete download"),
+        ):
+            fetch_slide_by_uuid("u2", tmp_path)
+        assert list((tmp_path / "u2").iterdir()) == []
+
+    def test_concurrent_fetches_download_once(self, tmp_path):
+        import threading
+
+        started, release = threading.Event(), threading.Event()
+        meta = {"file_name": "slide.svs", "file_size": 6}
+        with (
+            patch("mosaic.tcga.get_slide_metadata", return_value=meta),
+            patch(
+                "mosaic.tcga._make_request_with_retry",
+                return_value=self._response([b"abc", b"def"], started, release),
+            ) as request,
+        ):
+            results = []
+            threads = [
+                threading.Thread(
+                    target=lambda: results.append(fetch_slide_by_uuid("u3", tmp_path))
+                )
+                for _ in range(2)
+            ]
+            for t in threads:
+                t.start()
+            assert started.wait(10)
+            release.set()
+            for t in threads:
+                t.join(10)
+        assert request.call_count == 1
+        assert len(results) == 2 and results[0] == results[1]
+        assert results[0].read_bytes() == b"abcdef"
