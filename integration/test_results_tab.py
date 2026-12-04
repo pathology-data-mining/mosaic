@@ -61,3 +61,61 @@ def test_details_and_zip(gradio_server, saved_result):
     status_text = status.get("value", status) if isinstance(status, dict) else status
     assert "click the file below" in str(status_text)
     assert zip_file
+
+
+def test_cancelled_delete_keeps_the_result(gradio_server, saved_result):
+    """The Delete button confirms in the browser; cancelling sends a sentinel."""
+    from mosaic.ui.user_tabs import DELETE_CANCELLED
+    from mosaic.user_results import load_analysis_results
+
+    client = Client(gradio_server["url"], verbose=False)
+    status = client.predict(DELETE_CANCELLED, "", api_name="/delete_result")
+    text = status.get("value", status) if isinstance(status, dict) else status
+    assert "cancelled" in str(text).lower()
+    assert load_analysis_results(LOCAL_DEBUG_USERNAME, saved_result) is not None
+
+
+def test_settings_csv_upload_warns_about_corrected_values(gradio_server, tmp_path):
+    """Invalid CSV values used to be corrected without any message."""
+    import csv
+    from unittest.mock import patch
+
+    from gradio_client import handle_file
+
+    path = tmp_path / "settings.csv"
+    with path.open("w", newline="") as f:
+        csv.writer(f).writerows(
+            [
+                [
+                    "Slide",
+                    "Site Type",
+                    "Sex",
+                    "Tissue Site",
+                    "Cancer Subtype",
+                    "Segmentation Config",
+                ],
+                ["a.svs", "Primay", "F", "Unknown", "Not A Subtype", "Biopsy"],
+            ]
+        )
+    client = Client(gradio_server["url"], verbose=False)
+    with patch("gradio.Warning") as warn:
+        out = client.predict(handle_file(str(path)), api_name="/read_settings")
+    messages = " ".join(str(c.args[0]) for c in warn.call_args_list)
+    assert "'Not A Subtype'" in messages and "Aeon will predict it" in messages
+    assert "'Primay'" in messages and "'F'" in messages
+    value = out.get("value", out) if isinstance(out, dict) else out
+    row = value["data"][0]
+    assert row[1] == "Primary" and row[2] == "" and row[4] == "Unknown"
+
+
+def test_cancelled_delete_is_announced(gradio_server, saved_result):
+    """The status box is hidden by the refresh after a delete, so the
+    outcome must also be shown as a toast."""
+    from unittest.mock import patch
+
+    from mosaic.ui.user_tabs import DELETE_CANCELLED
+
+    client = Client(gradio_server["url"], verbose=False)
+    with patch("gradio.Info") as info:
+        client.predict(DELETE_CANCELLED, "", api_name="/delete_result")
+    assert any("cancelled" in str(c.args[0]).lower() for c in info.call_args_list)

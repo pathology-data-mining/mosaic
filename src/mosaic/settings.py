@@ -175,15 +175,16 @@ def normalize_settings(
             ]
         if settings_df.at[idx, "Cancer Subtype"] not in cancer_subtype_name_map:
             warnings.append(
-                f"Slide {slide_name}: Unknown cancer subtype. "
-                f"Valid subtypes are: {', '.join(cancer_subtype_name_map)}. "
+                f"{slide_name}: cancer subtype '{subtype}' is not recognised, so "
+                "it was set to Unknown and Aeon will predict it. Use an OncoTree "
+                "code (e.g. LUAD) or a name from the Cancer Subtype list."
             )
             settings_df.at[idx, "Cancer Subtype"] = "Unknown"
 
         if row["Site Type"] not in ["Metastatic", "Primary"]:
             warnings.append(
-                f"Slide {slide_name}: Unknown site type. "
-                "Valid types are: Metastatic, Primary. "
+                f"{slide_name}: site type '{row['Site Type']}' is not "
+                "Primary or Metastatic, so it was set to Primary."
             )
             settings_df.at[idx, "Site Type"] = "Primary"
 
@@ -193,22 +194,23 @@ def normalize_settings(
             settings_df.at[idx, "Sex"] = ""
         elif sex_value and sex_value not in SEX_OPTIONS:
             warnings.append(
-                f"Slide {slide_name}: Invalid sex value '{sex_value}'. "
-                f"Valid options are: {', '.join(SEX_OPTIONS)}. "
+                f"{slide_name}: sex '{sex_value}' is not "
+                f"{' or '.join(SEX_OPTIONS)}, so it was left blank."
             )
             settings_df.at[idx, "Sex"] = ""
 
         if row["Tissue Site"] not in tissue_sites:
             warnings.append(
-                f"Slide {slide_name}: Unknown tissue site. "
-                f"Valid tissue sites are: {', '.join(tissue_sites)}. "
+                f"{slide_name}: tissue site '{row['Tissue Site']}' is not "
+                "recognised, so it was set to Unknown (see the Tissue Site list)."
             )
             settings_df.at[idx, "Tissue Site"] = "Unknown"
 
         if row["Segmentation Config"] not in ["Biopsy", "Resection", "TCGA"]:
             warnings.append(
-                f"Slide {slide_name}: Unknown segmentation config. "
-                "Valid configs are: Biopsy, Resection, TCGA. "
+                f"{slide_name}: segmentation config "
+                f"'{row['Segmentation Config']}' is not Biopsy, Resection or "
+                "TCGA, so it was set to Biopsy."
             )
             settings_df.at[idx, "Segmentation Config"] = "Biopsy"
 
