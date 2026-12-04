@@ -381,22 +381,25 @@ def create_my_results_tab(session_id_component=None):
             download_zip_btn = gr.Button("Download ZIP", variant="primary")
             delete_result_btn = gr.Button("Delete Result", variant="stop")
 
+        # Status and download link right under the buttons (they used to sit
+        # below the details, past a full-size mask image).
+        result_action_status = gr.Textbox(
+            label="Status", interactive=False, visible=False
+        )
+        result_download_file = gr.File(label="Download", visible=False)
+
         # Result detail section (hidden by default)
         with gr.Accordion("Result Details", open=False) as result_details:
             result_metadata_md = gr.Markdown("No result selected")
-            result_mask_img = gr.Image(label="Tissue Segmentation Mask", visible=False)
+            result_mask_img = gr.Image(
+                label="Tissue Segmentation Mask", visible=False, height=360
+            )
             result_aeon_df = gr.Dataframe(
                 label="Cancer Subtype Predictions", visible=False
             )
             result_paladin_df = gr.Dataframe(
                 label="Biomarker Predictions", visible=False
             )
-
-        # Status and download
-        result_action_status = gr.Textbox(
-            label="Status", interactive=False, visible=False
-        )
-        result_download_file = gr.File(label="Download", visible=False)
 
         def load_results(
             session_id: str = "",
@@ -503,15 +506,26 @@ def create_my_results_tab(session_id_component=None):
                             aeon_df[col], errors="coerce"
                         ).round(3)
 
-                # Round paladin scores
-                if paladin_df is not None and "Score" in paladin_df.columns:
-                    paladin_df["Score"] = pd.to_numeric(
-                        paladin_df["Score"], errors="coerce"
-                    ).round(3)
+                # Round biomarker probabilities as in the main results table
+                # ("Score" in results saved before the column was renamed).
+                for col in ("Prob. Present", "Score"):
+                    if paladin_df is not None and col in paladin_df.columns:
+                        paladin_df[col] = pd.to_numeric(
+                            paladin_df[col], errors="coerce"
+                        ).round(3)
+
+                # Aeon is skipped when the cancer subtype was provided; its
+                # saved table then only repeats the given subtype at 1.0.
+                provided = metadata.settings.get("cancer_subtype")
+                aeon_ran = provided in (None, "", "Unknown")
+                if not aeon_ran:
+                    aeon_df = None
 
                 # Format metadata
                 settings_md = "### Analysis Settings\n\n"
                 for key, value in metadata.settings.items():
+                    if key == "paladin_weights":
+                        value = PALADIN_WEIGHTS_LABELS.get(value, value)
                     settings_md += f"- **{key}**: {value}\n"
 
                 # Format cancer subtype with readable name
@@ -527,8 +541,13 @@ def create_my_results_tab(session_id_component=None):
                     f"### {metadata.slide_name}\n\n"
                     f"**Analysis ID:** {metadata.analysis_id}\n\n"
                     f"**Date:** {metadata.timestamp[:19]}\n\n"
-                    f"**Predicted Subtype:** {subtype_display}\n\n"
-                    f"{settings_md}"
+                    + (
+                        f"**Predicted Subtype:** {subtype_display}\n\n"
+                        if aeon_ran
+                        else f"**Cancer Subtype:** {subtype_display} "
+                        "(provided; Aeon not run)\n\n"
+                    )
+                    + settings_md
                 )
 
                 return (
@@ -586,7 +605,8 @@ def create_my_results_tab(session_id_component=None):
                     )
 
                 return gr.File(value=str(zip_path), visible=True), gr.Textbox(
-                    value="ZIP ready for download", visible=True
+                    value="ZIP ready: click the file below to download it",
+                    visible=True,
                 )
 
             except Exception as e:
