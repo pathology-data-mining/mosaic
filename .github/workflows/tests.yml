@@ -10,7 +10,8 @@ on:
 jobs:
   test:
     name: Run Tests (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # Playwright 1.58 has no Chromium build for Ubuntu 26.04 (ubuntu-latest)
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
