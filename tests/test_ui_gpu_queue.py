@@ -322,3 +322,17 @@ def test_result_files_are_unique_per_run(maps, tcga_slide, tmp_path):
         second = _run(slide, out)[7]
     path = lambda b: b.value["path"] if isinstance(b.value, dict) else b.value
     assert path(first) != path(second)
+
+
+def test_fetched_slide_matching():
+    """Analyze in TCGA mode refuses an ID that is not the fetched slide."""
+    from mosaic.ui.app import fetched_slide_matches
+
+    path = "/cache/d65c5d21-6333-4a9e-9a2a-139a122a3c8a/TCGA-AZ-4313-01Z-00-DX1.5e7ecf69-d1fd-4997-9dcc-ab8e9f10b423.svs"
+    assert fetched_slide_matches("TCGA-AZ-4313-01Z-00-DX1", path)
+    assert fetched_slide_matches(" tcga-az-4313-01z-00-dx1 ", path)
+    assert fetched_slide_matches("d65c5d21-6333-4a9e-9a2a-139a122a3c8a", path)
+    assert not fetched_slide_matches("TCGA-HU-A4GJ-01Z-00-DX1", path)
+    assert not fetched_slide_matches("TCGA-AZ-4313", path)  # partial barcode
+    assert not fetched_slide_matches("", path)
+    assert not fetched_slide_matches("TCGA-AZ-4313-01Z-00-DX1", None)

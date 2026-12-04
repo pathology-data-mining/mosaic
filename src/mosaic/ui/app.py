@@ -37,7 +37,11 @@ from mosaic.ui.utils import (
 from mosaic import health, run_control
 from mosaic.gpu_queue import gpu_queue
 from mosaic.hardware import DEFAULT_CONCURRENCY_LIMIT, IS_HF_SPACES
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, PALADIN_WEIGHTS_LABELS
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    PALADIN_WEIGHTS_LABELS,
+    default_sample_ids,
+)
 from mosaic.slide_validation import slide_read_error
 from mosaic.tcga import (
     download_results_from_hf,
@@ -64,6 +68,20 @@ from mosaic.ui.pipeline import (  # noqa: F401
 )
 
 current_dir = Path(__file__).parent.parent
+
+
+def fetched_slide_matches(tcga_id, slide_path) -> bool:
+    """True if the TCGA ID (UUID or barcode) names the fetched slide.
+
+    Fetched slides are stored as <cache>/<file UUID>/<barcode>.<UUID>.svs.
+    """
+    wanted = (tcga_id or "").strip().upper()
+    if not wanted or not slide_path:
+        return False
+    path = Path(slide_path)
+    return wanted == path.parent.name.upper() or path.name.upper().startswith(
+        wanted + "."
+    )
 
 
 TCGA_FETCH_CONCURRENCY = int(os.environ.get("MOSAIC_TCGA_FETCH_CONCURRENCY", "4"))
@@ -440,11 +458,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 # TCGA fetch components (hidden by default)
                 with gr.Group(visible=False) as tcga_input_group:
                     tcga_id_input = gr.Textbox(
+                        value="",  # optional for API callers (upload mode)
                         label="TCGA Slide ID",
                         placeholder="Enter UUID or TCGA barcode",
                         info="Supports UUID format or TCGA barcode format",
                     )
-                    gr.Examples(
+                    tcga_examples = gr.Examples(
                         examples=[
                             ["TCGA-86-8074-01Z-00-DX1"],  # LUAD (Lung)
                             ["TCGA-AZ-4313-01Z-00-DX1"],  # COAD (Colon)
@@ -466,6 +485,10 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 
                 # State to track fetched slide path
                 tcga_slide_path_state = gr.State(None)
+                # Which slide the dropdown settings were set for (None: nobody's
+                # yet). Settings chosen on an empty form apply to the next
+                # upload; settings of another slide are reset.
+                settings_owner_state = gr.State(None)
 
                 site_dropdown = gr.Dropdown(
                     choices=["Primary", "Metastatic"],
@@ -615,6 +638,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     ]
                 )
             df = pd.DataFrame(settings, columns=SETTINGS_COLUMNS)
+            df["Sample ID"] = default_sample_ids(list(df["Slide"]))
             return df
 
         def update_settings_column(settings_df, column_name, new_value):
@@ -632,6 +656,41 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             updated_df[column_name] = new_value
             return updated_df
 
+        # Results and slide-specific settings belong to one slide. Reset them
+        # whenever the slide changes (new upload, stored slide, TCGA fetch, mode
+        # switch, Clear) so a new slide is never shown next to, or analyzed
+        # with, the previous slide's results and pre-filled settings.
+        result_outputs = [
+            slide_masks,
+            aeon_output_table,
+            aeon_note,
+            aeon_download_button,
+            paladin_output_table,
+            paladin_note,
+            paladin_download_button,
+        ]
+        slide_setting_outputs = [
+            site_dropdown,
+            sex_dropdown,
+            tissue_site_dropdown,
+            cancer_subtype_dropdown,
+            seg_config_dropdown,
+        ]
+
+        def cleared_results():
+            return (
+                None,  # slide_masks
+                gr.update(visible=False),  # aeon_output_table
+                gr.update(visible=False),  # aeon_note
+                gr.update(visible=False),  # aeon_download_button
+                None,  # paladin_output_table (kept visible: progress anchor)
+                gr.update(visible=False),  # paladin_note
+                gr.update(visible=False),  # paladin_download_button
+            )
+
+        def default_slide_settings():
+            return ("Primary", None, "Unknown", "Unknown", "Biopsy")
+
         # Handle input mode switching
         @input_mode.change(
             inputs=[input_mode],
@@ -641,26 +700,28 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 settings_input,
                 settings_csv,
                 existing_file_row,
+                tcga_slide_path_state,
+                tcga_status,
+                settings_owner_state,
+                *result_outputs,
+                *slide_setting_outputs,
             ],
         )
         def switch_input_mode(mode):
             """Switch between file upload and TCGA fetch modes."""
-            if mode == "Upload Files":
-                return (
-                    gr.File(visible=True),
-                    gr.Group(visible=False),
-                    gr.Dataframe(visible=False),
-                    gr.File(visible=False),
-                    gr.Row(visible=True),  # Show existing files row in upload mode
-                )
-            else:
-                return (
-                    gr.File(visible=False),
-                    gr.Group(visible=True),
-                    gr.Dataframe(visible=False),
-                    gr.File(visible=False),
-                    gr.Row(visible=False),  # Hide existing files row in TCGA mode
-                )
+            upload = mode == "Upload Files"
+            return (
+                gr.File(visible=upload),
+                gr.Group(visible=not upload),
+                gr.Dataframe(visible=False),
+                gr.File(visible=False),
+                gr.Row(visible=upload),  # existing files row: upload mode only
+                None,  # tcga_slide_path_state: no fetched slide in the new mode
+                gr.Textbox(visible=False),  # tcga_status
+                None,  # settings_owner_state
+                *cleared_results(),
+                *default_slide_settings(),
+            )
 
         # Load storage usage and show warnings
         def load_storage_usage(
@@ -913,6 +974,10 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 )
 
                 return (
+                    # Full barcode of the fetched slide, so the ID box matches
+                    # it even if a UUID or short barcode was typed.
+                    slide_path.name.split(".")[0],  # tcga_id_input
+                    f"tcga:{slide_path}",  # settings_owner_state
                     str(slide_path),  # tcga_slide_path_state
                     metadata.site_type or "Primary",  # site_dropdown
                     metadata.sex,  # sex_dropdown
@@ -922,6 +987,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     gr.Textbox(value=status_msg, visible=True),  # tcga_status
                     gr.Dataframe(value=None, visible=False),  # settings_input
                     gr.File(visible=False),  # settings_csv
+                    *cleared_results(),  # previous slide's results
                 )
 
             except GDCInvalidIDError as e:
@@ -936,10 +1002,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 logger.exception("Unexpected error fetching TCGA slide")
                 raise gr.Error(f"Unexpected error: {e}")
 
-        fetch_button.click(
-            fetch_tcga_slide,
+        fetch_event_kwargs = dict(
+            fn=fetch_tcga_slide,
             inputs=[tcga_id_input, seg_config_dropdown],
             outputs=[
+                tcga_id_input,
+                settings_owner_state,
                 tcga_slide_path_state,
                 site_dropdown,
                 sex_dropdown,
@@ -949,6 +1017,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 tcga_status,
                 settings_input,
                 settings_csv,
+                *result_outputs,
             ],
             # Fetching is network-bound, not GPU-bound: with the default limit
             # (1 on a T4) one slow GDC download blocked every user's fetch.
@@ -956,6 +1025,10 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_limit=TCGA_FETCH_CONCURRENCY,
             concurrency_id="tcga_fetch",
         )
+        fetch_button.click(**fetch_event_kwargs)
+        # Clicking an example fetches it right away: a separate Fetch click was
+        # easy to forget, leaving the previous slide to be analyzed.
+        tcga_examples.load_input_event.then(**fetch_event_kwargs)
 
         # Hidden textbox that carries the localStorage session ID into
         # every Gradio event handler that needs the visitor's identity.
@@ -1077,16 +1150,48 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 cancer_subtype_dropdown,
                 ihc_subtype_dropdown,
                 seg_config_dropdown,
+                settings_owner_state,
             ],
-            outputs=[settings_input, settings_csv, ihc_subtype_dropdown],
+            outputs=[
+                settings_input,
+                settings_csv,
+                ihc_subtype_dropdown,
+                settings_owner_state,
+                *slide_setting_outputs,
+                *result_outputs,
+            ],
         )
         def update_files(
-            files, site_type, sex, tissue_site, cancer_subtype, ihc_subtype, seg_config
+            files,
+            site_type,
+            sex,
+            tissue_site,
+            cancer_subtype,
+            ihc_subtype,
+            seg_config,
+            settings_owner=None,
         ):
-            """Handle file upload - regenerate settings table from scratch."""
+            """Handle file upload - regenerate settings table from scratch.
+
+            Settings that belong to another slide (a fetched TCGA slide's
+            pre-filled subtype, or a previous upload's) are reset to the
+            defaults; settings chosen on an empty form are kept. The previous
+            slide's results are cleared either way.
+            """
             # has_ihc = "Breast" in cancer_subtype  # TODO: Enable when IHC dropdown is active
+            owner = (
+                "files:" + "|".join(sorted(Path(_file_path(f)).name for f in files))
+                if files
+                else None
+            )
+            if settings_owner is not None and settings_owner != owner:
+                site_type, sex, tissue_site, cancer_subtype, seg_config = (
+                    default_slide_settings()
+                )
+            settings = (site_type, sex, tissue_site, cancer_subtype, seg_config)
+            reset = (owner, *settings, *cleared_results())
             if not files:
-                return None, None, ""  # Return empty string for State component
+                return None, None, "", *reset  # Return empty string for State component
             settings_df = get_settings(
                 files,
                 site_type,
@@ -1102,7 +1207,11 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 gr.Dataframe(value=settings_df, visible=visible),
                 gr.File(visible=visible),
                 "",  # Return empty string for State component
+                *reset,
             )
+
+        def _file_path(f):
+            return f.name if hasattr(f, "name") else str(f)
 
         # Handle individual dropdown changes - only update the relevant column
         @site_dropdown.change(
@@ -1205,6 +1314,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             slide_ids,
             session_id,
             paladin_weights=DEFAULT_PALADIN_WEIGHTS,
+            tcga_id="",  # last, so existing positional API callers still work
             progress=gr.Progress(track_tqdm=True),
             request: gr.Request = None,
             profile: Optional[gr.OAuthProfile] = None,
@@ -1215,6 +1325,14 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 if not tcga_slide_path:
                     raise gr.Error(
                         "Please fetch a TCGA slide first using the 'Fetch Slide' button."
+                    )
+                if not fetched_slide_matches(tcga_id, tcga_slide_path):
+                    # Settings are pre-filled from the fetched slide's TCGA
+                    # metadata, so analyzing now would use another slide's.
+                    raise gr.Error(
+                        f"The TCGA Slide ID ({tcga_id.strip()}) is not the slide "
+                        f"that was fetched ({Path(tcga_slide_path).name}). Click "
+                        "'Fetch Slide' to load it and its settings first."
                     )
                 # Create a mock file-like object for the TCGA slide
                 slides = [Path(tcga_slide_path)]
@@ -1231,7 +1349,8 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                             tissue_site,
                             cancer_subtype,
                             seg_config,
-                            Path(tcga_slide_path).stem,
+                            # Barcode only (file names add a 36-char UUID)
+                            Path(tcga_slide_path).name.split(".")[0],
                         ]
                     ],
                     columns=SETTINGS_COLUMNS,
@@ -1258,9 +1377,30 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 profile=profile,
             )
 
+        # While a run is in progress, the slide and its settings can't change:
+        # otherwise the run's results would land next to a different slide.
+        run_locked_inputs = [
+            input_mode,
+            input_slides,
+            existing_slides_dropdown,
+            refresh_existing_btn,
+            tcga_id_input,
+            fetch_button,
+            *slide_setting_outputs,
+            paladin_weights_radio,
+        ]
+
+        def lock_inputs(locked: bool):
+            return (
+                *[gr.update(interactive=not locked) for _ in run_locked_inputs],
+                gr.update(visible=not locked),  # example slide IDs
+            )
+
+        lock_outputs = [*run_locked_inputs, tcga_examples.dataset]
+
         analyze_button.click(
-            lambda: gr.update(visible=True),
-            outputs=[cancel_button],
+            lambda: (gr.update(visible=True), *lock_inputs(True)),
+            outputs=[cancel_button, *lock_outputs],
             queue=False,
         )
         analyze_event = analyze_button.click(
@@ -1280,6 +1420,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 slide_ids_state,
                 session_id_input,
                 paladin_weights_radio,
+                tcga_id_input,
             ],
             outputs=[
                 settings_input,
@@ -1303,8 +1444,8 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             show_progress_on=paladin_output_table,
         )
         analyze_event.then(
-            lambda: gr.update(visible=False),
-            outputs=[cancel_button],
+            lambda: (gr.update(visible=False), *lock_inputs(False)),
+            outputs=[cancel_button, *lock_outputs],
             queue=False,
         )
 
@@ -1316,11 +1457,19 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 gr.update(visible=False),
                 gr.update(interactive=True),
                 gr.update(interactive=True),
+                *cleared_results(),  # no stale results or progress left behind
+                *lock_inputs(False),
             )
 
         cancel_button.click(
             cancel_analysis,
-            outputs=[cancel_button, analyze_button, clear_button],
+            outputs=[
+                cancel_button,
+                analyze_button,
+                clear_button,
+                *result_outputs,
+                *lock_outputs,
+            ],
             cancels=[analyze_event],
             queue=False,
         )
@@ -1352,6 +1501,8 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 tcga_slide_path_state,
                 input_mode,
                 tcga_input_group,
+                settings_owner_state,
+                *slide_setting_outputs,
             ],
         )
         def clear_fn():
@@ -1371,6 +1522,8 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 None,  # tcga_slide_path_state
                 "Upload Files",  # input_mode - reset to default
                 gr.Group(visible=False),  # tcga_input_group - hide TCGA inputs
+                None,  # settings_owner_state
+                *default_slide_settings(),
             )
 
         demo.load(

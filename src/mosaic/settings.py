@@ -242,3 +242,20 @@ def sample_metadata_conflicts(rows) -> list[str]:
                 "from the first slide"
             )
     return conflicts
+
+
+def default_sample_ids(slide_names: list[str]) -> list[str]:
+    """One Sample ID per slide: the file stem, made unique.
+
+    Slides sharing a Sample ID are analyzed as one sample, so two different
+    slides that merely share a file name (slide.svs from two folders) must
+    not get the same default ID. Users group slides on purpose by setting
+    the Sample ID themselves.
+    """
+    seen: dict[str, int] = {}
+    ids = []
+    for name in slide_names:
+        stem = Path(str(name)).stem
+        seen[stem] = seen.get(stem, 0) + 1
+        ids.append(stem if seen[stem] == 1 else f"{stem}_{seen[stem]}")
+    return ids

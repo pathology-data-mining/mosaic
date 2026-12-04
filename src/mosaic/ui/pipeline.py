@@ -12,6 +12,7 @@ Public surface (re-exported by ``mosaic.ui.app`` for backward compatibility):
 """
 
 import os
+from collections import Counter, defaultdict, deque
 import tempfile
 import threading
 import time
@@ -44,7 +45,48 @@ from mosaic import health
 from mosaic.gpu_queue import GpuBusyError, format_wait, gpu_queue
 from mosaic import run_control
 from mosaic.run_control import AnalysisStopped, RunControl
-from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
+from mosaic.settings import (
+    DEFAULT_PALADIN_WEIGHTS,
+    default_sample_ids,
+    sample_metadata_conflicts,
+)
+
+
+def align_settings_to_slides(settings: pd.DataFrame, slide_names: list) -> pd.DataFrame:
+    """Order settings rows to match the slides, by the "Slide" column.
+
+    Rows used to be paired with slides by position, so a settings CSV listing
+    slides in another order, or naming a slide that wasn't uploaded, silently
+    applied one slide's settings to another.
+    """
+    if len(slide_names) <= 1:
+        return settings  # single slide: settings come from the dropdowns
+    listed = [str(n) for n in settings["Slide"]]
+    want, have = Counter(slide_names), Counter(listed)
+    if want != have:
+        problems = []
+        missing = sorted(n for n in want if have[n] < want[n])
+        extra = sorted(n for n in have if want[n] < have[n] and n not in want)
+        miscounted = sorted(n for n in have if n in want and have[n] > want[n])
+        if missing:
+            problems.append(f"no settings row for {', '.join(missing)}")
+        if extra:
+            problems.append(
+                f"settings for slides that weren't uploaded: {', '.join(extra)}"
+            )
+        if miscounted:
+            problems.append(f"too many rows for {', '.join(miscounted)}")
+        raise gr.Error(
+            "The settings don't match the uploaded slides: "
+            + "; ".join(problems)
+            + ". The Slide column must list each uploaded file once."
+        )
+    # Same-named slides (e.g. two uploads called slide.svs) pair in order.
+    positions = defaultdict(deque)
+    for i, name in enumerate(listed):
+        positions[name].append(i)
+    order = [positions[name].popleft() for name in slide_names]
+    return settings.iloc[order].reset_index(drop=True)
 
 
 def _slide_path(slide) -> str:
@@ -314,6 +356,7 @@ def analyze_slides(
                 ]
             )
         settings_input = pd.DataFrame(settings, columns=SETTINGS_COLUMNS)
+        settings_input["Sample ID"] = default_sample_ids(list(settings_input["Slide"]))
     elif len(slides) == 1 and len(settings_input) == 1:
         # With one slide the settings table (and settings-CSV upload) is hidden,
         # so the dropdowns are the only source of settings. Each dropdown change
@@ -343,6 +386,9 @@ def analyze_slides(
         settings_input = validated
     if len(slides) != len(settings_input):
         raise gr.Error("Missing settings for uploaded slides")
+    settings_input = align_settings_to_slides(
+        settings_input, [Path(_slide_path(s)).name for s in slides]
+    )
 
     # Fail early with a clear message for files that are not readable slides
     # (the upload widget only checks the extension).
@@ -404,11 +450,11 @@ def analyze_slides(
     yield (
         gr.skip(),  # settings_input (unchanged)
         [],  # slide_masks (empty initially)
-        gr.skip(),  # aeon_output_table (unchanged)
-        gr.skip(),  # aeon_note (unchanged)
+        gr.update(visible=False),  # aeon_output_table: previous run's results
+        gr.update(visible=False),  # aeon_note
         gr.DownloadButton(visible=False),  # aeon_download_button (hidden)
-        gr.skip(),  # paladin_output_table (unchanged)
-        gr.skip(),  # paladin_note (unchanged)
+        None,  # paladin_output_table: cleared (stays visible: progress anchor)
+        gr.update(visible=False),  # paladin_note
         gr.DownloadButton(visible=False),  # paladin_download_button (hidden)
         user_dir,  # user_dir_state (unchanged)
         gr.update(interactive=False),  # Disable analyze button
