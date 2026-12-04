@@ -141,6 +141,7 @@ def test_grouped_sample_is_aggregated_labelled_and_saved(grouped):
     assert p1["settings"]["slides"] == ["a.svs", "b.svs"]
     assert p1["settings"]["sex"] == "Male"
     assert p1["slide_id"] == ""
+    assert "slides_without_tissue" not in p1["settings"]
     assert p1["provenance"]
     assert p1["slide_mask"] is not None
     assert p1["paladin_results"] is not None
@@ -157,7 +158,8 @@ def test_slide_without_tissue_is_left_out_and_reported(grouped):
     assert any("b.svs" in str(c.args[0]) for c in grouped.warning.call_args_list)
     (save,) = grouped.user_save.call_args_list
     assert save.kwargs["settings"]["slides"] == ["a.svs"]
-    assert save.kwargs["slide_name"] == "P1 (1 slides)"
+    assert save.kwargs["settings"]["slides_without_tissue"] == ["b.svs"]
+    assert save.kwargs["slide_name"] == "P1 (1 slide)"
 
 
 def test_sample_without_any_tissue_is_reported_not_saved(grouped):

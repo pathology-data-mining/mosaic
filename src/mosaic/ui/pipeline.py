@@ -821,6 +821,7 @@ def analyze_slides(
                 per_slide_masks = []
                 per_sample_ids = []
                 used_slides = []
+                no_tissue_slides = []
                 first_mask = None
 
                 for slide_sub_idx, (idx, slide_path, row) in enumerate(slide_list):
@@ -856,6 +857,7 @@ def analyze_slides(
                         )
                         logger.warning(note)
                         gr.Warning(note)
+                        no_tissue_slides.append(slide_name)
                         continue
 
                     used_slides.append(slide_name)
@@ -922,13 +924,18 @@ def analyze_slides(
                 settings = _settings_record(first_row, paladin_weights)
                 settings["sample_id"] = sample_id
                 settings["slides"] = used_slides
+                if no_tissue_slides:
+                    settings["slides_without_tissue"] = no_tissue_slides
                 _save_to_my_results(
                     user_info,
                     analysis_id=f"{analysis_id}_{slide_list[0][0]}",
                     # tied to no single slide: deleting one of its slides in
                     # My Files keeps the sample's result
                     slide_id="",
-                    slide_name=f"{sample_id} ({len(used_slides)} slides)",
+                    slide_name=(
+                        f"{sample_id} ({len(used_slides)} "
+                        f"slide{'s' if len(used_slides) != 1 else ''})"
+                    ),
                     settings=settings,
                     aeon_results=aeon_results,
                     paladin_results=paladin_results,
