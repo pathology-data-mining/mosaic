@@ -1746,3 +1746,18 @@ class TestSlideDownloadSafety:
         assert request.call_count == 1
         assert len(results) == 2 and results[0] == results[1]
         assert results[0].read_bytes() == b"abcdef"
+
+
+def test_short_barcode_prefers_diagnostic_slide():
+    """A patient-level barcode must not pick a frozen section (TS) slide."""
+    from mosaic.tcga import _pick_slide
+
+    hits = [
+        {"file_id": "ts", "file_name": "TCGA-HU-A4GJ-01A-01-TS1.abc.svs"},
+        {"file_id": "dx", "file_name": "TCGA-HU-A4GJ-01Z-00-DX1.def.svs"},
+    ]
+    assert _pick_slide("TCGA-HU-A4GJ", hits)["file_id"] == "dx"
+    # an exact barcode always wins, even a frozen section
+    assert _pick_slide("TCGA-HU-A4GJ-01A-01-TS1", hits)["file_id"] == "ts"
+    # no diagnostic slide: fall back to any slide
+    assert _pick_slide("TCGA-HU-A4GJ", hits[:1])["file_id"] == "ts"

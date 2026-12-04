@@ -342,7 +342,7 @@ def query_slide_uuid(barcode: str, token: str | None = None) -> str:
     params = {
         "filters": str(filters).replace("'", '"'),
         "fields": "file_id,file_name,submitter_id",
-        "size": 10,
+        "size": 100,
     }
 
     response = _make_request_with_retry(
@@ -357,8 +357,34 @@ def query_slide_uuid(barcode: str, token: str | None = None) -> str:
             "Please verify the barcode is correct and the slide is available in GDC."
         )
 
-    # Return the first matching file UUID
-    return hits[0]["file_id"]
+    return _pick_slide(barcode, hits)["file_id"]
+
+
+def _pick_slide(barcode: str, hits: list[dict]) -> dict:
+    """Choose among GDC files matching a (possibly partial) barcode.
+
+    A patient- or sample-level barcode (e.g. TCGA-HU-A4GJ) matches every slide
+    of that patient, including frozen tissue sections (TS*). Prefer the file
+    named exactly by the barcode, then diagnostic FFPE slides (DX*, what the
+    models were trained on), then any slide; ties go to the first name.
+    """
+    wanted = barcode.upper()
+
+    def name(hit):
+        return hit.get("file_name", "").upper()
+
+    def slide_code(hit):  # e.g. DX1, TS1: last part of the barcode
+        return name(hit).split(".")[0].rsplit("-", 1)[-1]
+
+    exact = [h for h in hits if name(h).startswith(wanted + ".")]
+    diagnostic = [h for h in hits if slide_code(h).startswith("DX")]
+    chosen = sorted(exact or diagnostic or hits, key=name)[0]
+    if len(hits) > 1 and not exact:
+        logger.info(
+            f"Barcode {barcode} matches {len(hits)} slides; using "
+            f"{chosen.get('file_name')}"
+        )
+    return chosen
 
 
 def get_slide_metadata(file_uuid: str, token: str | None = None) -> dict:

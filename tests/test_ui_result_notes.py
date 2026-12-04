@@ -228,3 +228,31 @@ def test_msi_failure_note_explains_missing_mss_biomarkers(
     )
     note = final[PALADIN_NOTE]["value"]
     assert "MSI status unknown" in note and "not run" in note
+
+
+def test_settings_rows_are_matched_to_slides_by_name():
+    """A settings CSV in another order, or naming a slide that wasn't
+    uploaded, must not apply one slide's settings to another."""
+    import gradio as gr
+
+    from mosaic.ui.pipeline import align_settings_to_slides
+
+    settings = pd.DataFrame(
+        {"Slide": ["b.svs", "a.svs"], "Cancer Subtype": ["LUAD", "COAD"]}
+    )
+    aligned = align_settings_to_slides(settings, ["a.svs", "b.svs"])
+    assert list(aligned["Slide"]) == ["a.svs", "b.svs"]
+    assert list(aligned["Cancer Subtype"]) == ["COAD", "LUAD"]
+
+    wrong = pd.DataFrame(
+        {"Slide": ["a.svs", "wrong.svs"], "Cancer Subtype": ["COAD", "LUAD"]}
+    )
+    with pytest.raises(gr.Error, match="no settings row for b.svs"):
+        align_settings_to_slides(wrong, ["a.svs", "b.svs"])
+    dup = pd.DataFrame(
+        {"Slide": ["a.svs", "a.svs"], "Cancer Subtype": ["COAD", "LUAD"]}
+    )
+    with pytest.raises(gr.Error, match="more than one row"):
+        align_settings_to_slides(dup, ["a.svs", "b.svs"])
+    # one slide: settings come from the dropdowns, names not checked
+    assert align_settings_to_slides(wrong.iloc[:1], ["x.svs"]) is not None

@@ -47,6 +47,38 @@ from mosaic.run_control import AnalysisStopped, RunControl
 from mosaic.settings import DEFAULT_PALADIN_WEIGHTS, sample_metadata_conflicts
 
 
+def align_settings_to_slides(settings: pd.DataFrame, slide_names: list) -> pd.DataFrame:
+    """Order settings rows to match the slides, by the "Slide" column.
+
+    Rows used to be paired with slides by position, so a settings CSV listing
+    slides in another order, or naming a slide that wasn't uploaded, silently
+    applied one slide's settings to another.
+    """
+    if len(slide_names) <= 1:
+        return settings  # single slide: settings come from the dropdowns
+    listed = [str(n) for n in settings["Slide"]]
+    missing = [n for n in slide_names if n not in listed]
+    extra = [n for n in listed if n not in slide_names]
+    duplicated = sorted({n for n in listed if listed.count(n) > 1})
+    if missing or extra or duplicated:
+        problems = []
+        if missing:
+            problems.append(f"no settings row for {', '.join(missing)}")
+        if extra:
+            problems.append(
+                f"settings for slides that weren't uploaded: {', '.join(extra)}"
+            )
+        if duplicated:
+            problems.append(f"more than one row for {', '.join(duplicated)}")
+        raise gr.Error(
+            "The settings don't match the uploaded slides: "
+            + "; ".join(problems)
+            + ". The Slide column must name each uploaded file exactly once."
+        )
+    order = {name: i for i, name in enumerate(listed)}
+    return settings.iloc[[order[n] for n in slide_names]].reset_index(drop=True)
+
+
 def _slide_path(slide) -> str:
     """Filesystem path of a slide input.
 
@@ -343,6 +375,9 @@ def analyze_slides(
         settings_input = validated
     if len(slides) != len(settings_input):
         raise gr.Error("Missing settings for uploaded slides")
+    settings_input = align_settings_to_slides(
+        settings_input, [Path(_slide_path(s)).name for s in slides]
+    )
 
     # Fail early with a clear message for files that are not readable slides
     # (the upload widget only checks the extension).
