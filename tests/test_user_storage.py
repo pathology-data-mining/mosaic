@@ -15,6 +15,8 @@ from mosaic.user_storage import (
     StorageInfo,
     cleanup_old_files,
     delete_user_slide,
+    find_slide_by_name,
+    get_slide_download_path,
     get_slide_path,
     get_storage_usage,
     get_user_storage_dir,
@@ -244,3 +246,46 @@ def test_storage_info_dataclass():
     assert info.file_count == 5
     assert info.quota_bytes == 5368709120
     assert info.last_cleanup is None
+
+
+@pytest.fixture
+def two_same_named_slides(temp_storage_base, test_user, tmp_path):
+    """Two different uploads that share the filename ``slide.svs``."""
+    ids = []
+    for content in (b"first", b"second"):
+        src = tmp_path / content.decode() / "slide.svs"
+        src.parent.mkdir()
+        src.write_bytes(content)
+        ids.append(save_uploaded_slide(test_user, src)[0])
+    return ids
+
+
+def test_find_slide_by_name_prefers_the_exact_uuid(test_user, two_same_named_slides):
+    """A UUID picked in My Files must resolve to that slide, not the first namesake."""
+    first, second = two_same_named_slides
+    assert find_slide_by_name(test_user, second) == second
+    assert find_slide_by_name(test_user, first) == first
+    assert find_slide_by_name(test_user, "slide.svs") in (first, second)
+    assert find_slide_by_name(test_user, "missing.svs") is None
+
+
+def test_download_path_has_the_original_filename(test_user, two_same_named_slides):
+    _, second = two_same_named_slides
+    path = get_slide_download_path(test_user, second)
+    assert path.name == "slide.svs"
+    assert path.read_bytes() == b"second"
+    # asking again reuses the same file
+    assert get_slide_download_path(test_user, second) == path
+    assert get_slide_download_path(test_user, "nonexistent") is None
+
+
+def test_download_copy_is_not_counted_and_is_removed_on_delete(
+    test_user, two_same_named_slides
+):
+    first, second = two_same_named_slides
+    path = get_slide_download_path(test_user, second)
+    assert get_storage_usage(test_user).file_count == 2
+
+    assert delete_user_slide(test_user, second) is True
+    assert not path.parent.exists()
+    assert get_slide_path(test_user, first).read_bytes() == b"first"

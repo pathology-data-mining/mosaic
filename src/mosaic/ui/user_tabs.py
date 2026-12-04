@@ -9,7 +9,6 @@ from typing import Optional
 import gradio as gr
 import pandas as pd
 from loguru import logger
-from pathlib import Path
 
 from mosaic.hardware import IS_HF_SPACES
 from mosaic.settings import PALADIN_WEIGHTS_LABELS
@@ -17,8 +16,8 @@ from mosaic.user_storage import (
     list_user_slides,
     get_storage_usage,
     delete_user_slide,
-    get_slide_path,
     find_slide_by_name,
+    get_slide_download_path,
     DEFAULT_QUOTA_BYTES,
 )
 from mosaic.user_results import (
@@ -209,7 +208,7 @@ def create_my_files_tab(session_id_component=None):
 
                     files_data.append(
                         [
-                            Path(slide.original_filename).stem,
+                            slide.slide_id,
                             slide.original_filename,
                             round(slide.size_bytes / (1024**2), 2),  # Convert to MB
                             slide.upload_time[:19],  # Truncate to datetime
@@ -255,7 +254,7 @@ def create_my_files_tab(session_id_component=None):
                         value="Slide not found", visible=True
                     )
 
-                slide_path = get_slide_path(username, resolved_id)
+                slide_path = get_slide_download_path(username, resolved_id)
 
                 if slide_path is None:
                     return gr.File(visible=False), gr.Textbox(
