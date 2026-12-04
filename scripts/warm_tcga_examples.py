@@ -68,7 +68,13 @@ def run_example(browser, url: str, slide_id: str, timeout_ms: int) -> dict:
             if errors:
                 raise RuntimeError(errors[0][:300])
             if (time.monotonic() - start) * 1000 > timeout_ms:
-                raise TimeoutError(f"no results after {timeout_ms // 1000}s")
+                shot = Path(f"warm_timeout_{slide_id}.png").resolve()
+                page.screenshot(path=str(shot), full_page=True)
+                analyze = page.get_by_role("button", name="Analyze")
+                raise TimeoutError(
+                    f"no results after {timeout_ms // 1000}s "
+                    f"(Analyze enabled={analyze.is_enabled()}, screenshot {shot})"
+                )
             time.sleep(2)
         return {
             "ok": True,
