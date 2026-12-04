@@ -98,6 +98,7 @@ mosaic/
 │   └── e2e/                       # GPU end-to-end + golden-value tests (--e2e)
 │
 ├── integration/                    # Real Gradio server, models mocked (make test-integration)
+│   └── ui/                        # Playwright browser tests of the real UI (make test-browser)
 │
 ├── scripts/                        # Utility scripts (see scripts/README.md)
 │   ├── deploy_hf_space.sh         # Deploy current commit to an HF Space remote
@@ -213,7 +214,8 @@ make install-dev        # Production + development dependencies
 make test               # Unit tests (tests/) then integration tests (integration/)
 make test-fast          # Unit tests without coverage
 make test-coverage      # Unit tests, coverage + HTML report (CI)
-make test-integration   # Real Gradio server, models mocked (CI)
+make test-integration   # Real Gradio server, models mocked, incl. browser tests (CI)
+make test-browser       # Playwright browser tests only (integration/ui/)
 make test-ui            # UI component tests only
 make test-cli           # CLI routing tests only
 make test-verbose       # With print statements (-s flag)
@@ -432,6 +434,7 @@ addopts = "-v --cov=src/mosaic --cov-report=term-missing"
 |----------|----------|---------|
 | **Unit Tests** | `tests/test_*.py`, `tests/inference/`, `tests/telemetry/` | Component isolation (gradio, mussel, HF hub mocked in `tests/conftest.py`) |
 | **Integration Tests** | `integration/` | Real Gradio server, models mocked; `make test-integration` (runs in CI) |
+| **Browser Tests** | `integration/ui/` | Playwright drives the real UI in Chromium (analysis, GDC fetch and storage faked in `integration/ui/conftest.py`); any JavaScript error fails a test; `make test-browser`; needs `uv run playwright install chromium`, skipped without it except in CI |
 | **End-to-End Tests** | `tests/e2e/` | Real models on a GPU; need `--e2e` (`make test-e2e`, `make test-e2e-slurm`) |
 | **Golden-Value Tests** | `tests/e2e/test_golden.py` | Pin Aeon/Paladin outputs (tolerance 2e-3) on public TCGA slides plus one internal slide (skipped if absent); `--e2e`, re-record with `--update-golden` |
 | **Regression Tests** | `tests/test_regression_single_slide.py` | Backward compatibility |
@@ -540,7 +543,7 @@ def test_error_handling():
 2. Install Python & uv
 3. Install dependencies: `uv lock --check` (lock must match pyproject) then `uv sync --locked`
 4. Run `make test-coverage` (unit tests)
-5. Run `make test-integration` (real Gradio server, mocked models)
+5. Install Chromium (`uv run playwright install --with-deps chromium`, cached) and run `make test-integration` (real Gradio server, mocked models, browser tests; screenshots of failed browser tests are uploaded)
 6. Upload coverage to Codecov and HTML coverage report as an artifact (Python 3.10 only)
 
 **Secrets referenced:**

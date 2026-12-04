@@ -1,0 +1,92 @@
+"""Fetching TCGA slides: examples, typed IDs, errors and the results cache."""
+
+LUAD = "TCGA-86-8074-01Z-00-DX1"
+BLCA = "TCGA-G2-A2ES-01Z-00-DX1"
+STAD = "TCGA-HU-A4GJ-01Z-00-DX1"
+
+
+def test_example_click_fetches_and_prefills_settings(ui):
+    ui.tcga_mode()
+    ui.click_example(LUAD)
+
+    assert ui.fakes.fetches == [LUAD]
+    assert ui.settings() == {
+        "Site Type": "Primary",
+        "Sex": "Female",
+        "Tissue Site": "Lung",
+        "Cancer Subtype": "Lung Adenocarcinoma (LUAD)",
+        "Segmentation Config": "TCGA",
+    }
+    ui.analyze()
+    rows = ui.paladin_rows()
+    assert rows and all(r[0].startswith(LUAD) for r in rows)
+
+
+def test_another_example_replaces_the_slide_settings_and_results(ui):
+    ui.tcga_mode()
+    ui.click_example(LUAD)
+    ui.analyze()
+    assert ui.paladin_rows()
+
+    ui.click_example(BLCA)
+    assert ui.paladin_rows() == []  # the LUAD results are gone
+    assert ui.settings()["Cancer Subtype"] == "Bladder Urothelial Carcinoma (BLCA)"
+    assert ui.settings()["Sex"] == "Male"
+
+    ui.analyze()
+    assert all(r[0].startswith(BLCA) for r in ui.paladin_rows())
+    assert ui.fakes.analysis.calls[-1]["slide"].startswith(BLCA)
+
+
+def test_an_id_typed_without_fetching_is_not_analyzed(ui):
+    ui.tcga_mode()
+    ui.click_example(LUAD)
+    ui.id_box().fill(STAD)
+    ui.analyze()
+
+    ui.wait_toast("is not the slide that was fetched")
+    assert ui.fakes.analysis.calls == []
+
+
+def test_a_repeated_analysis_comes_from_the_results_cache(ui):
+    """The cache key must match between saving and looking up results."""
+    ui.tcga_mode()
+    ui.click_example(LUAD)
+    ui.analyze()
+    first = ui.paladin_rows()
+    ui.analyze()
+
+    assert len(ui.fakes.analysis.calls) == 1
+    assert ui.paladin_rows() == first
+
+
+def test_changed_settings_are_not_served_from_the_cache(ui):
+    ui.tcga_mode()
+    ui.click_example(LUAD)
+    ui.analyze()
+    ui.select("Tissue Site", "Unknown")
+    ui.analyze()
+
+    assert len(ui.fakes.analysis.calls) == 2
+
+
+def test_fetch_by_uuid_shows_the_barcode(ui):
+    from conftest import TCGA_UUIDS
+
+    ui.tcga_mode()
+    ui.fetch(TCGA_UUIDS[STAD])
+    ui.wait_fetched(STAD)
+    assert ui.id_box().input_value() == STAD
+
+
+def test_unknown_and_malformed_ids_explain_the_problem(ui):
+    ui.tcga_mode()
+    ui.fetch("TCGA-XX-0000-01Z-00-DX1")
+    ui.wait_toast("No slide found")
+    ui.fetch("not-an-id")
+    ui.wait_toast("Invalid slide ID format")
+    ui.button("Fetch Slide").wait_for()
+    ui.id_box().fill("")
+    ui.button("Fetch Slide").click()
+    ui.wait_toast("Please enter a TCGA slide ID")
+    assert ui.fakes.fetches == []

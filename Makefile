@@ -40,8 +40,11 @@ test-fast: ## Run unit tests without coverage (faster)
 test-coverage: ## Run tests with detailed coverage report
 	$(PYTEST) tests/ -v --cov=src/mosaic --cov-report=term-missing --cov-report=html
 
-test-integration: ## Run Gradio UI integration tests (starts real server, no GPU needed)
+test-integration: ## Run Gradio integration + browser tests (real server, no GPU needed)
 	$(PYTEST) integration/ -v --no-cov -s
+
+test-browser: ## Run only the Playwright browser tests (needs: uv run playwright install chromium)
+	$(PYTEST) integration/ui/ -v --no-cov
 
 test-ui: ## Run only UI tests
 	$(PYTEST) tests/test_ui_components.py tests/test_ui_events.py -v
@@ -81,10 +84,10 @@ lint-strict: ## Run pylint on both src and tests
 	$(PYLINT) src/mosaic/ tests/
 
 format: ## Format code with black
-	$(BLACK) src/ tests/
+	$(BLACK) src/ tests/ integration/
 
 format-check: ## Check code formatting without making changes
-	$(BLACK) --check src/ tests/
+	$(BLACK) --check src/ tests/ integration/
 
 quality: format-check lint ## Run all code quality checks
 
