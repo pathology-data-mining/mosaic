@@ -45,6 +45,16 @@ def _confirm_js(message: str) -> str:
     )
 
 
+def _delete_feedback(message: str, ok: bool = True):
+    """Report a delete outcome as a toast as well as in the status box.
+
+    The table refresh chained after every delete hides the status box, so
+    on its own the message would vanish immediately.
+    """
+    (gr.Info if ok else gr.Warning)(message)
+    return gr.Textbox(value=message, visible=True)
+
+
 def _get_username(
     request: gr.Request = None, profile=None, session_id: str = ""
 ) -> tuple[str, bool]:
@@ -270,33 +280,30 @@ def create_my_files_tab(session_id_component=None):
         ):
             """Delete a slide and all associated results."""
             if slide_id_or_name == DELETE_CANCELLED:
-                return gr.Textbox(value="Deletion cancelled.", visible=True)
+                return _delete_feedback("Deletion cancelled.")
             username, _ = _get_username(request, profile, session_id)
 
             if not username or not slide_id_or_name:
-                return gr.Textbox(
-                    value="Not logged in or no slide selected", visible=True
-                )
+                return _delete_feedback("Not logged in or no slide selected", ok=False)
 
             try:
                 # Resolve name/stem to UUID if needed
                 resolved_id = find_slide_by_name(username, slide_id_or_name)
                 if resolved_id is None:
-                    return gr.Textbox(value="Slide not found", visible=True)
+                    return _delete_feedback("Slide not found", ok=False)
 
                 success = delete_user_slide(username, resolved_id)
 
                 if success:
-                    return gr.Textbox(
-                        value=f"Deleted slide '{slide_id_or_name}' and all associated results",
-                        visible=True,
+                    return _delete_feedback(
+                        f"Deleted slide '{slide_id_or_name}' and all associated results"
                     )
                 else:
-                    return gr.Textbox(value="Slide not found", visible=True)
+                    return _delete_feedback("Slide not found", ok=False)
 
             except Exception as e:
                 logger.error(f"Failed to delete slide {slide_id_or_name}: {e}")
-                return gr.Textbox(value=f"Error: {str(e)}", visible=True)
+                return _delete_feedback(f"Error: {str(e)}", ok=False)
 
         # Build inputs lists — include session_id_component when provided
         # (HF Spaces) so _get_username can resolve the visitor's identity.
@@ -641,27 +648,23 @@ def create_my_results_tab(session_id_component=None):
         ):
             """Delete an analysis result."""
             if analysis_id == DELETE_CANCELLED:
-                return gr.Textbox(value="Deletion cancelled.", visible=True)
+                return _delete_feedback("Deletion cancelled.")
             username, _ = _get_username(request, profile, session_id)
 
             if not username or not analysis_id:
-                return gr.Textbox(
-                    value="Not logged in or no result selected", visible=True
-                )
+                return _delete_feedback("Not logged in or no result selected", ok=False)
 
             try:
                 success = delete_analysis_results(username, analysis_id)
 
                 if success:
-                    return gr.Textbox(
-                        value=f"Deleted result {analysis_id}", visible=True
-                    )
+                    return _delete_feedback(f"Deleted result {analysis_id}")
                 else:
-                    return gr.Textbox(value="Result not found", visible=True)
+                    return _delete_feedback("Result not found", ok=False)
 
             except Exception as e:
                 logger.error(f"Failed to delete result {analysis_id}: {e}")
-                return gr.Textbox(value=f"Error: {str(e)}", visible=True)
+                return _delete_feedback(f"Error: {str(e)}", ok=False)
 
         # Build inputs lists — include session_id_component when provided
         _sid = [session_id_component] if session_id_component is not None else []
