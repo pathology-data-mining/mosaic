@@ -128,6 +128,37 @@ _GRADIO_CACHE_DIR = Path(
 )
 
 
+def _settings_record(row, paladin_weights) -> dict:
+    """The settings saved with a result in My Results."""
+    return {
+        "seg_config": row["Segmentation Config"],
+        "site_type": row["Site Type"],
+        "sex": row["Sex"],
+        "tissue_site": row.get("Tissue Site", "Unknown"),
+        "cancer_subtype": row["Cancer Subtype"],
+        "paladin_weights": paladin_weights,
+    }
+
+
+def _save_to_my_results(user_info, **result) -> None:
+    """Save a result to My Results: signed-in users on HF Spaces, everyone
+    locally. Best effort; a failure never fails the analysis."""
+    if IS_HF_SPACES:
+        if not (user_info.is_logged_in and user_info.username):
+            return
+        username = user_info.username
+    else:
+        from mosaic.ui.user_tabs import LOCAL_DEBUG_USERNAME
+
+        username = LOCAL_DEBUG_USERNAME
+    try:
+        from mosaic.user_results import save_analysis_results as save_user_results
+
+        save_user_results(username=username, **result)
+    except Exception as e:  # pylint: disable=broad-except
+        logger.warning(f"Failed to save user results (non-fatal): {e}")
+
+
 def _save_mask_as_png(mask_image, name):
     """Downsample and save a PIL mask image as PNG for the browser Gallery.
 
@@ -732,49 +763,17 @@ def analyze_slides(
                             )
 
                 # Save per-user results
-                should_save_results = False
-                save_username = None
-                if IS_HF_SPACES:
-                    if user_info.is_logged_in and user_info.username:
-                        should_save_results = True
-                        save_username = user_info.username
-                else:
-                    from mosaic.ui.user_tabs import LOCAL_DEBUG_USERNAME
-
-                    should_save_results = True
-                    save_username = LOCAL_DEBUG_USERNAME
-
-                if should_save_results and save_username:
-                    try:
-                        from mosaic.user_results import (
-                            save_analysis_results as save_user_results,
-                        )
-
-                        settings_dict = {
-                            "seg_config": row["Segmentation Config"],
-                            "site_type": row["Site Type"],
-                            "sex": row["Sex"],
-                            "tissue_site": row.get("Tissue Site", "Unknown"),
-                            "cancer_subtype": row["Cancer Subtype"],
-                            "paladin_weights": paladin_weights,
-                        }
-                        slide_analysis_id = f"{analysis_id}_{idx}"
-                        file_slide_id = (
-                            slide_ids.get(slide_name, "") if slide_ids else ""
-                        )
-                        save_user_results(
-                            username=save_username,
-                            analysis_id=slide_analysis_id,
-                            slide_id=file_slide_id,
-                            slide_name=slide_name,
-                            settings=settings_dict,
-                            aeon_results=aeon_results,
-                            paladin_results=paladin_results,
-                            slide_mask=slide_mask,
-                            provenance=run_provenance,
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to save user results (non-fatal): {e}")
+                _save_to_my_results(
+                    user_info,
+                    analysis_id=f"{analysis_id}_{idx}",
+                    slide_id=slide_ids.get(slide_name, "") if slide_ids else "",
+                    slide_name=slide_name,
+                    settings=_settings_record(row, paladin_weights),
+                    aeon_results=aeon_results,
+                    paladin_results=paladin_results,
+                    slide_mask=slide_mask,
+                    provenance=run_provenance,
+                )
 
                 # Collect results
                 if slide_mask is not None:
@@ -798,6 +797,8 @@ def analyze_slides(
 
             else:
                 # ---- Multi-slide sample: 2-phase extraction + aggregation ----
+                # Results describe the sample, not any one slide, so they are
+                # never written to the per-slide TCGA results cache.
                 logger.info(
                     f"[sample {sample_idx + 1}/{total_samples}] {sample_id} — "
                     f"{len(slide_list)} slides"
@@ -819,6 +820,8 @@ def analyze_slides(
                 per_slide_coords = []
                 per_slide_masks = []
                 per_sample_ids = []
+                used_slides = []
+                first_mask = None
 
                 for slide_sub_idx, (idx, slide_path, row) in enumerate(slide_list):
                     slide_name = row["Slide"]
@@ -847,11 +850,17 @@ def analyze_slides(
                     )
 
                     if features is None:
-                        logger.warning(
-                            f"No tissue in {slide_name}, skipping for sample {sample_id}"
+                        note = (
+                            f"Sample {sample_id}: no tissue found in {slide_name}; "
+                            "it was left out of the sample."
                         )
+                        logger.warning(note)
+                        gr.Warning(note)
                         continue
 
+                    used_slides.append(slide_name)
+                    if first_mask is None:
+                        first_mask = slide_mask
                     per_slide_features.append(features)
                     per_slide_coords.append(coords)
                     per_sample_ids.append(sample_id)
@@ -865,9 +874,12 @@ def analyze_slides(
                         )
 
                 if not per_slide_features:
-                    logger.warning(
-                        f"No usable slides for sample {sample_id}, skipping inference"
+                    note = (
+                        f"Sample {sample_id}: no tissue found in any of its "
+                        "slides, so it has no results."
                     )
+                    logger.warning(note)
+                    gr.Warning(note)
                     sample_idx += 1
                     continue
 
@@ -905,6 +917,23 @@ def analyze_slides(
                         0.5 + (frac or 0) * 0.5, desc=desc
                     ),
                     paladin_weights=paladin_weights,
+                )
+
+                settings = _settings_record(first_row, paladin_weights)
+                settings["sample_id"] = sample_id
+                settings["slides"] = used_slides
+                _save_to_my_results(
+                    user_info,
+                    analysis_id=f"{analysis_id}_{slide_list[0][0]}",
+                    # tied to no single slide: deleting one of its slides in
+                    # My Files keeps the sample's result
+                    slide_id="",
+                    slide_name=f"{sample_id} ({len(used_slides)} slides)",
+                    settings=settings,
+                    aeon_results=aeon_results,
+                    paladin_results=paladin_results,
+                    slide_mask=first_mask,
+                    provenance=run_provenance,
                 )
 
                 # Collect results for this sample

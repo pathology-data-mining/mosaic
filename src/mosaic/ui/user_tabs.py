@@ -550,6 +550,8 @@ def create_my_results_tab(session_id_component=None):
                 for key, value in metadata.settings.items():
                     if key == "paladin_weights":
                         value = PALADIN_WEIGHTS_LABELS.get(value, value)
+                    elif isinstance(value, list):
+                        value = ", ".join(map(str, value))
                     settings_md += f"- **{key}**: {value}\n"
 
                 # Format cancer subtype with readable name
