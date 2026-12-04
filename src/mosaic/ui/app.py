@@ -196,7 +196,7 @@ def launch_gradio(server_name, server_port, share):
 **Single Slide Analysis:**
 1. Upload an H&E whole slide image (.svs, .tiff, or .tif)
 2. Configure settings:
-   - **Sex**: Required - Patient biological sex (affects analysis)
+   - **Sex**: Patient biological sex; required when Cancer Subtype is "Unknown" (Aeon uses it)
    - **Site Type**: Primary tumor or metastatic site
    - **Tissue Site**: Anatomical location (if known)
    - **Cancer Subtype**: Leave as "Unknown" for automatic inference
@@ -209,7 +209,7 @@ def launch_gradio(server_name, server_port, share):
 **Fetch from TCGA:**
 1. Select "Fetch from TCGA" input mode
 2. Enter a TCGA slide ID (UUID or barcode like TCGA-A1-A0SB-01Z-00-DX1)
-3. Click "Fetch Slide" - metadata will auto-fill the dropdowns
+3. Click "Fetch Slide" (clicking an example fetches it directly) - metadata will auto-fill the dropdowns
 4. Review/adjust settings, then click "Analyze"
 
 **Batch Processing:**
@@ -227,10 +227,10 @@ def launch_gradio(server_name, server_port, share):
 **File Requirements:**
 - H&E stained whole slide images
 - Standard microscopy scanning resolution
-- Compatible with OpenSlide library
+- Pyramidal SVS/TIFF readable by the slide reader (unreadable files are rejected on upload)
 
 **Configuration Fields:**
-- **Sex** (Required): Male/Female - Used for sex-specific cancer analysis
+- **Sex**: Male/Female - required when Cancer Subtype is "Unknown" (used by Aeon)
 - **Site Type**: Primary vs Metastatic - Affects biomarker interpretation
 - **Tissue Site**: 60+ anatomical sites supported (see dropdown)
 - **Cancer Subtype**: Use "Unknown" for automatic inference via Aeon model
@@ -250,7 +250,7 @@ Visual representation of tissue segmentation showing analyzed regions
 **Biomarker Predictions:**
 - Uses **Paladin model** for biomarker inference
 - Each cancer subtype has its own panel of biomarkers
-- Scores indicate predicted expression/mutation status
+- **Prob. Present** (0-1) is the predicted probability that the alteration is present
 - **Paladin Biomarker Weights** chooses which models predict that panel:
   - **Pan-cancer (ATS)** (default): one model per biomarker, trained jointly across 41 cancer types
   - **Subtype-specific**: the original models, one per cancer subtype and biomarker
@@ -273,6 +273,13 @@ Standardized cancer classification system (e.g., LUAD = Lung Adenocarcinoma, BRC
 - Running on GPU-accelerated infrastructure
 - Models: CTransPath, Optimus, Aeon (subtype), Paladin (biomarker)
 - Background model loading may occur on first use
+
+**Sharing the GPU (public Space):**
+- Analyses run one at a time on the GPU; if others are ahead you'll see your place in the queue and an estimated wait
+- Cached results (e.g. the example TCGA slides) return immediately without waiting
+- **Cancel** stops your analysis; closing the tab does too
+- Limits: up to 10 slides per run, 90 min of GPU time per run, 45 min per sample, one GPU analysis per user at a time
+- Larger batches: use the Mosaic command line or Docker image
 
 ---
 
@@ -411,9 +418,10 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 ## Troubleshooting
 
 **Common Issues:**
-- **"Sex is required"**: Select Male or Female before analyzing
-- **Slow processing**: Large slides take longer; be patient
-- **Upload failed**: Check file format (.svs, .tiff, .tif only)
+- **"Sex is required"**: Select Male or Female, or set the Cancer Subtype if known
+- **Slow processing**: Large slides take longer; if others are ahead of you, the progress bar shows your place in the queue
+- **Upload failed**: Check file format (.svs, .tiff, .tif only) and that the file is a readable whole-slide image
+- **"The settings don't match the uploaded slides"**: the Slide column of a settings CSV must name each uploaded file
 - **No results**: Ensure slide contains sufficient tissue
             """
             )
@@ -805,9 +813,14 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     )
 
                 # Create dropdown choices: display name → slide_id
+                # Newest first, with the upload time: the same file name is
+                # often uploaded more than once.
+                slides = sorted(slides, key=lambda sl: sl.upload_time, reverse=True)
                 choices = [
                     (
-                        f"{slide.original_filename} ({slide.size_bytes / (1024**2):.1f} MB)",
+                        f"{slide.original_filename} · "
+                        f"{slide.upload_time[:16].replace('T', ' ')} · "
+                        f"{slide.size_bytes / (1024**2):.1f} MB",
                         slide.slide_id,
                     )
                     for slide in slides

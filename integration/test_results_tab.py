@@ -1,0 +1,63 @@
+"""My Results details and ZIP through the real Gradio app (local user mode)."""
+
+import uuid
+
+import pandas as pd
+import pytest
+from gradio_client import Client
+from PIL import Image
+
+from mosaic.ui.user_tabs import LOCAL_DEBUG_USERNAME
+from mosaic.user_results import delete_analysis_results, save_analysis_results
+
+
+@pytest.fixture
+def saved_result():
+    analysis_id = f"{uuid.uuid4()}_0"
+    save_analysis_results(
+        username=LOCAL_DEBUG_USERNAME,
+        analysis_id=analysis_id,
+        slide_id="",
+        slide_name="TCGA-XX-0000-01Z-00-DX1.svs",
+        settings={
+            "seg_config": "TCGA",
+            "site_type": "Primary",
+            "sex": "Female",
+            "tissue_site": "Lung",
+            "cancer_subtype": "LUAD",  # provided -> Aeon not run
+            "paladin_weights": "ats",
+        },
+        # what the pipeline saves when Aeon is skipped: the given subtype at 1.0
+        aeon_results=pd.DataFrame({"Confidence": [1.0]}, index=pd.Index(["LUAD"])),
+        paladin_results=pd.DataFrame(
+            {
+                "Cancer Subtype": ["LUAD"],
+                "Biomarker": ["EGFR"],
+                "Prob. Present": [0.0083971275016665],
+                "Weights": ["Pan-cancer (ATS)"],
+            }
+        ),
+        slide_mask=Image.new("RGB", (32, 32)),
+    )
+    yield analysis_id
+    delete_analysis_results(LOCAL_DEBUG_USERNAME, analysis_id)
+
+
+def test_details_and_zip(gradio_server, saved_result):
+    client = Client(gradio_server["url"], verbose=False)
+    out = client.predict(saved_result, "", api_name="/view_result_details")
+    # the Accordion is a layout block, not an API output
+    metadata_md, _mask, aeon, paladin, _status = out[-5:]
+    text = metadata_md if isinstance(metadata_md, str) else str(metadata_md)
+    assert "provided; Aeon not run" in text
+    assert "Pan-cancer (ATS)" in text and "paladin_weights**: ats" not in text
+    # the made-up "prediction" at confidence 1 is not shown
+    assert not (isinstance(aeon, dict) and aeon.get("visible") and aeon.get("value"))
+    value = paladin.get("value", paladin) if isinstance(paladin, dict) else paladin
+    probs = [row[2] for row in value["data"]]
+    assert probs == [0.008]
+
+    zip_file, status = client.predict(saved_result, "", api_name="/download_result_zip")
+    status_text = status.get("value", status) if isinstance(status, dict) else status
+    assert "click the file below" in str(status_text)
+    assert zip_file
