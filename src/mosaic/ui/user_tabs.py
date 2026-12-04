@@ -32,6 +32,19 @@ from mosaic.user_results import (
 LOCAL_DEBUG_USERNAME = "local_user"
 
 
+# Deleting can't be undone, so the browser asks first. If the user cancels,
+# the handler receives this instead of the ID and deletes nothing.
+DELETE_CANCELLED = "__delete_cancelled__"
+
+
+def _confirm_js(message: str) -> str:
+    """js= for a delete button: confirm, else replace the ID with a sentinel."""
+    return (
+        f"(item_id, ...rest) => confirm({message!r}) "
+        f"? [item_id, ...rest] : ['{DELETE_CANCELLED}', ...rest]"
+    )
+
+
 def _get_username(
     request: gr.Request = None, profile=None, session_id: str = ""
 ) -> tuple[str, bool]:
@@ -256,6 +269,8 @@ def create_my_files_tab(session_id_component=None):
             profile: Optional[gr.OAuthProfile] = None,
         ):
             """Delete a slide and all associated results."""
+            if slide_id_or_name == DELETE_CANCELLED:
+                return gr.Textbox(value="Deletion cancelled.", visible=True)
             username, _ = _get_username(request, profile, session_id)
 
             if not username or not slide_id_or_name:
@@ -308,6 +323,9 @@ def create_my_files_tab(session_id_component=None):
         delete_slide_btn.click(
             delete_slide,
             inputs=[selected_slide_id] + _sid,
+            js=_confirm_js(
+                "Delete this slide and all its saved results? This cannot be undone."
+            ),
             outputs=[file_action_status],
         ).then(
             load_files,  # Refresh after delete
@@ -622,6 +640,8 @@ def create_my_results_tab(session_id_component=None):
             profile: Optional[gr.OAuthProfile] = None,
         ):
             """Delete an analysis result."""
+            if analysis_id == DELETE_CANCELLED:
+                return gr.Textbox(value="Deletion cancelled.", visible=True)
             username, _ = _get_username(request, profile, session_id)
 
             if not username or not analysis_id:
@@ -675,6 +695,7 @@ def create_my_results_tab(session_id_component=None):
         delete_result_btn.click(
             delete_result,
             inputs=[selected_analysis_id] + _sid,
+            js=_confirm_js("Delete this result? This cannot be undone."),
             outputs=[result_action_status],
         ).then(
             load_results,  # Refresh after delete

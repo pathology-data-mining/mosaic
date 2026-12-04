@@ -622,3 +622,40 @@ def test_default_sample_ids_are_unique():
         "slide_2",
         "slide_3",
     ]
+
+
+def test_normalization_warnings_name_the_value_and_the_replacement():
+    """Silent coercion (a typo'd subtype became Unknown, triggering Aeon) must
+    be explained concisely, without listing every valid value."""
+    import pandas as pd
+
+    from mosaic.settings import normalize_settings
+
+    df = pd.DataFrame(
+        [["a.svs", "Primay", "F", "Nowhere", "Not A Subtype", "Wedge", "a"]],
+        columns=[
+            "Slide",
+            "Site Type",
+            "Sex",
+            "Tissue Site",
+            "Cancer Subtype",
+            "Segmentation Config",
+            "Sample ID",
+        ],
+    )
+    name_map = {"Unknown": "UNK", "Lung Adenocarcinoma (LUAD)": "LUAD"}
+    out, warnings = normalize_settings(
+        df, name_map, ["LUAD"], {"LUAD": "Lung Adenocarcinoma (LUAD)"}
+    )
+    text = " ".join(warnings)
+    assert "'Not A Subtype'" in text and "Aeon will predict it" in text
+    assert (
+        "'Primay'" in text
+        and "'F'" in text
+        and "'Nowhere'" in text
+        and "'Wedge'" in text
+    )
+    assert "Lung Adenocarcinoma (LUAD)" not in text  # no list of valid values
+    assert list(
+        out.iloc[0][["Site Type", "Sex", "Cancer Subtype", "Segmentation Config"]]
+    ) == ["Primary", "", "Unknown", "Biopsy"]

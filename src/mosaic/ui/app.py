@@ -70,6 +70,18 @@ from mosaic.ui.pipeline import (  # noqa: F401
 current_dir = Path(__file__).parent.parent
 
 
+# On phones the result tables squeezed their columns until values broke
+# mid-word; keep a readable width and let the table scroll sideways instead.
+_NARROW_CSS = """
+@media (max-width: 640px) {
+  #paladin-results-table table, #aeon-results-table table { min-width: 600px; }
+  #paladin-results-table .table-wrap, #aeon-results-table .table-wrap {
+    overflow-x: auto;
+  }
+}
+"""
+
+
 def fetched_slide_matches(tcga_id, slide_path) -> bool:
     """True if the TCGA ID (UUID or barcode) names the fetched slide.
 
@@ -140,7 +152,7 @@ def launch_gradio(server_name, server_port, share):
 
     # delete_cache: hourly, drop Gradio's temporary uploads/outputs older than
     # a day, so a public deployment does not slowly fill its disk.
-    with gr.Blocks(title="Mosaic", delete_cache=(3600, 86400)) as demo:
+    with gr.Blocks(title="Mosaic", delete_cache=(3600, 86400), css=_NARROW_CSS) as demo:
         user_dir_state = gr.State(None)
         slide_ids_state = gr.State(
             {}
@@ -508,7 +520,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     choices=SEX_OPTIONS,
                     label="Sex",
                     value=None,
-                    info="Required - Patient biological sex (used for sex-specific cancer analysis)",
+                    info="Patient biological sex; required when Cancer Subtype is Unknown (used by Aeon)",
                 )
                 tissue_site_dropdown = gr.Dropdown(
                     choices=get_tissue_sites(),
@@ -1310,6 +1322,17 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             if file is None:
                 return None
             df = load_settings(file.name if hasattr(file, "name") else file)
+            # Validate here so the user sees what was changed: warnings from
+            # the table's own .change handler don't reach the page when the
+            # change comes from this upload.
+            validated = validate_settings(
+                df,
+                _pipeline.cancer_subtype_name_map,
+                _pipeline.cancer_subtypes,
+                _pipeline.reversed_cancer_subtype_name_map,
+            )
+            if isinstance(validated, pd.DataFrame):
+                df = validated
             return gr.Dataframe(df, visible=True)
 
         def analyze_with_tcga_support(

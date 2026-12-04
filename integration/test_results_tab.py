@@ -61,3 +61,15 @@ def test_details_and_zip(gradio_server, saved_result):
     status_text = status.get("value", status) if isinstance(status, dict) else status
     assert "click the file below" in str(status_text)
     assert zip_file
+
+
+def test_cancelled_delete_keeps_the_result(gradio_server, saved_result):
+    """The Delete button confirms in the browser; cancelling sends a sentinel."""
+    from mosaic.ui.user_tabs import DELETE_CANCELLED
+    from mosaic.user_results import load_analysis_results
+
+    client = Client(gradio_server["url"], verbose=False)
+    status = client.predict(DELETE_CANCELLED, "", api_name="/delete_result")
+    text = status.get("value", status) if isinstance(status, dict) else status
+    assert "cancelled" in str(text).lower()
+    assert load_analysis_results(LOCAL_DEBUG_USERNAME, saved_result) is not None
