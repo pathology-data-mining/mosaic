@@ -119,12 +119,7 @@ def load_settings(slide_csv_path: str) -> pd.DataFrame:
             "Missing required column(s) in CSV file: " + ", ".join(missing_columns)
         )
     settings_df = settings_df[SETTINGS_COLUMNS]
-    # Backfill blank Sample IDs with the slide filename stem
-    mask = settings_df["Sample ID"].astype(str).str.strip() == ""
-    settings_df.loc[mask, "Sample ID"] = settings_df.loc[mask, "Slide"].apply(
-        lambda p: Path(p).stem
-    )
-    return settings_df
+    return fill_blank_sample_ids(settings_df)
 
 
 # ---------------------------------------------------------------------------
@@ -261,3 +256,32 @@ def default_sample_ids(slide_names: list[str]) -> list[str]:
         seen[stem] = seen.get(stem, 0) + 1
         ids.append(stem if seen[stem] == 1 else f"{stem}_{seen[stem]}")
     return ids
+
+
+def fill_blank_sample_ids(settings_df: pd.DataFrame) -> pd.DataFrame:
+    """Give every slide with a blank Sample ID one of its own.
+
+    Blank means empty, NaN or None (or their ``str()`` forms). The default is
+    the file stem, suffixed ``_2``, ``_3`` ... when that ID is already in use,
+    so a blank never groups two slides, nor a slide with a sample the user
+    named. Slides are grouped only by Sample IDs the user set.
+    """
+    settings_df = settings_df.copy()
+    if "Sample ID" not in settings_df.columns:
+        settings_df["Sample ID"] = ""
+    ids = settings_df["Sample ID"]
+    text = ids.astype(str).str.strip()
+    blank = ids.isna() | text.isin(["", "nan", "NaN", "None", "<NA>"])
+    taken = set(text[~blank])
+    filled = []
+    for slide in settings_df.loc[blank, "Slide"]:
+        stem = Path(str(slide)).stem
+        candidate, n = stem, 1
+        while candidate in taken:
+            n += 1
+            candidate = f"{stem}_{n}"
+        taken.add(candidate)
+        filled.append(candidate)
+    settings_df["Sample ID"] = settings_df["Sample ID"].astype(object)
+    settings_df.loc[blank, "Sample ID"] = filled
+    return settings_df

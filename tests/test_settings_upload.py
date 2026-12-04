@@ -659,3 +659,53 @@ def test_normalization_warnings_name_the_value_and_the_replacement():
     assert list(
         out.iloc[0][["Site Type", "Sex", "Cancer Subtype", "Segmentation Config"]]
     ) == ["Primary", "", "Unknown", "Biopsy"]
+
+
+def test_blank_sample_ids_get_unique_defaults():
+    """A blank Sample ID must never group two slides, or join a named sample."""
+    import pandas as pd
+
+    from mosaic.settings import fill_blank_sample_ids
+
+    df = pd.DataFrame(
+        {
+            "Slide": ["a.svs", "a.tiff", "b.svs", "c.svs", "d.svs", "e.svs"],
+            "Sample ID": ["", None, float("nan"), "a", "P1", "nan"],
+        }
+    )
+    ids = list(fill_blank_sample_ids(df)["Sample ID"])
+    # "a" is the user's own sample (c.svs), so the blanks for a.* avoid it
+    assert ids == ["a_2", "a_3", "b", "a", "P1", "e"]
+    # the input is not modified
+    assert df["Sample ID"].iloc[0] == ""
+
+
+def test_load_settings_gives_same_stem_slides_their_own_samples(tmp_path):
+    from mosaic.settings import load_settings
+
+    csv_path = tmp_path / "settings.csv"
+    csv_path.write_text(
+        "Slide,Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config\n"
+        "a.svs,Primary,Female,Lung,LUAD,Biopsy\n"
+        "a.tiff,Primary,Female,Lung,LUAD,Biopsy\n"
+    )
+    assert list(load_settings(str(csv_path))["Sample ID"]) == ["a", "a_2"]
+
+
+def test_validate_settings_gives_same_stem_slides_their_own_samples(
+    mock_cancer_subtype_maps,
+):
+    import pandas as pd
+
+    from mosaic.ui.utils import validate_settings
+
+    name_map, reversed_map, subtypes = mock_cancer_subtype_maps
+    df = pd.DataFrame(
+        [
+            # "F" is corrected, so the frame is returned rather than gr.skip()
+            ["a.svs", "Primary", "F", "Lung", "Unknown", "Biopsy"],
+            ["a.tiff", "Primary", "Female", "Lung", "Unknown", "Biopsy"],
+        ]
+    )
+    out = validate_settings(df, name_map, subtypes, reversed_map)
+    assert list(out["Sample ID"]) == ["a", "a_2"]

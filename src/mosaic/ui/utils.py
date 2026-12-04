@@ -21,6 +21,7 @@ from mosaic.settings import (
     IHC_SUBTYPES,
     SETTINGS_COLUMNS,
     SEX_OPTIONS,
+    fill_blank_sample_ids,
     get_tissue_sites,
     load_settings,
     normalize_settings,
@@ -156,8 +157,7 @@ def validate_settings(
         if len(settings_df.columns) == len(SETTINGS_COLUMNS) - 1:
             # Rename positional columns, then add Sample ID
             settings_df.columns = [c for c in SETTINGS_COLUMNS if c != "Sample ID"]
-        settings_df["Sample ID"] = settings_df["Slide"].apply(lambda p: Path(p).stem)
-    settings_df = settings_df[SETTINGS_COLUMNS]
+    settings_df = fill_blank_sample_ids(settings_df)[SETTINGS_COLUMNS]
 
     # Capture original values *after* schema normalisation so the equality
     # check below operates on the same column layout.
