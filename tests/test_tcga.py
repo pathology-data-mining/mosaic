@@ -1761,3 +1761,26 @@ def test_short_barcode_prefers_diagnostic_slide():
     assert _pick_slide("TCGA-HU-A4GJ-01A-01-TS1", hits)["file_id"] == "ts"
     # no diagnostic slide: fall back to any slide
     assert _pick_slide("TCGA-HU-A4GJ", hits[:1])["file_id"] == "ts"
+
+
+def test_download_progress_is_throttled(tmp_path, monkeypatch):
+    """Progress per chunk flooded the UI's event stream; report at most a few
+    times a second, plus the final update."""
+    from mosaic import tcga
+
+    chunks = [b"x" * 10] * 1000
+    response = MagicMock()
+    response.headers = {}
+    response.iter_content.side_effect = lambda chunk_size: iter(chunks)
+    calls = []
+    meta = {"file_name": "slide.svs", "file_size": 10_000}
+    with (
+        patch("mosaic.tcga.get_slide_metadata", return_value=meta),
+        patch("mosaic.tcga._make_request_with_retry", return_value=response),
+    ):
+        tcga.fetch_slide_by_uuid(
+            "u-progress", tmp_path, progress_callback=lambda d, t: calls.append((d, t))
+        )
+    assert len(calls) <= 5  # not 1000
+    assert calls[-1] == (10_000, 10_000)  # final update always sent
+    assert response.iter_content.call_args.kwargs["chunk_size"] >= 1024 * 1024

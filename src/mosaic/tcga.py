@@ -52,6 +52,8 @@ INITIAL_BACKOFF_SECONDS = 1
 #   Set via MOSAIC_GDC_DOWNLOAD_TIMEOUT env var for very large files
 API_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = int(os.environ.get("MOSAIC_GDC_DOWNLOAD_TIMEOUT", "300"))
+DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+PROGRESS_INTERVAL_SEC = 0.5
 
 # Cache for OncoTree ancestor lookups to avoid repeated API calls
 _oncotree_ancestors_cache: dict[str, list[str]] = {}
@@ -1430,8 +1432,9 @@ def _download_slide(
         file_size = int(response.headers.get("content-length", 0))
 
     bytes_downloaded = 0
-    chunk_size = 8192  # 8KB chunks
+    chunk_size = DOWNLOAD_CHUNK_BYTES
     part_path = slide_dir / f".{filename}.part"
+    last_report = 0.0
 
     try:
         with open(part_path, "wb") as f:
@@ -1439,14 +1442,20 @@ def _download_slide(
                 if chunk:
                     f.write(chunk)
                     bytes_downloaded += len(chunk)
-                    if progress_callback:
-                        if file_size:
-                            # Report progress with percentage
-                            progress_callback(bytes_downloaded, file_size)
-                        else:
-                            # Report bytes downloaded without total (file_size unknown)
-                            # Some progress callbacks can handle this gracefully
-                            progress_callback(bytes_downloaded, bytes_downloaded)
+                    # Report at most a few times a second: one update per
+                    # chunk (tens of thousands per slide) flooded the web UI's
+                    # event stream, so through the HF proxy the page never
+                    # received the fetch result.
+                    now = time.monotonic()
+                    done = bool(file_size) and bytes_downloaded >= file_size
+                    if progress_callback and (
+                        done or now - last_report >= PROGRESS_INTERVAL_SEC
+                    ):
+                        last_report = now
+                        # Without a known total, report bytes as both values.
+                        progress_callback(
+                            bytes_downloaded, file_size or bytes_downloaded
+                        )
 
         if file_size and bytes_downloaded != file_size:
             raise GDCNetworkError(
