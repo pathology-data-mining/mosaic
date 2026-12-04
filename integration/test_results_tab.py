@@ -119,3 +119,36 @@ def test_cancelled_delete_is_announced(gradio_server, saved_result):
     with patch("gradio.Info") as info:
         client.predict(DELETE_CANCELLED, "", api_name="/delete_result")
     assert any("cancelled" in str(c.args[0]).lower() for c in info.call_args_list)
+
+
+def test_grouped_sample_details_list_its_slides(gradio_server):
+    analysis_id = f"{uuid.uuid4()}_0"
+    save_analysis_results(
+        username=LOCAL_DEBUG_USERNAME,
+        analysis_id=analysis_id,
+        slide_id="",
+        slide_name="P1 (2 slides)",
+        settings={
+            "seg_config": "Biopsy",
+            "site_type": "Primary",
+            "sex": "Male",
+            "tissue_site": "Lung",
+            "cancer_subtype": "Unknown",
+            "paladin_weights": "ats",
+            "sample_id": "P1",
+            "slides": ["a.svs", "b.svs"],
+        },
+        aeon_results=pd.DataFrame({"Confidence": [0.9]}, index=pd.Index(["LUAD"])),
+        paladin_results=pd.DataFrame(
+            {"Cancer Subtype": ["LUAD"], "Biomarker": ["EGFR"], "Prob. Present": [0.5]}
+        ),
+        slide_mask=Image.new("RGB", (32, 32)),
+    )
+    try:
+        client = Client(gradio_server["url"], verbose=False)
+        out = client.predict(analysis_id, "", api_name="/view_result_details")
+        text = str(out[-5])
+        assert "**slides**: a.svs, b.svs" in text
+        assert "**sample_id**: P1" in text
+    finally:
+        delete_analysis_results(LOCAL_DEBUG_USERNAME, analysis_id)
