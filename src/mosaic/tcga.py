@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass
@@ -1321,6 +1322,17 @@ def get_cached_slide_path(file_uuid: str, cache_dir: Path | None = None) -> Path
     return None
 
 
+# One download per slide at a time: fetches run concurrently in the web UI, and
+# two users may request the same uncached slide.
+_download_locks: dict[str, threading.Lock] = {}
+_download_locks_guard = threading.Lock()
+
+
+def _download_lock(file_uuid: str) -> threading.Lock:
+    with _download_locks_guard:
+        return _download_locks.setdefault(file_uuid, threading.Lock())
+
+
 def fetch_slide_by_uuid(
     file_uuid: str,
     cache_dir: Path | None = None,
@@ -1352,6 +1364,23 @@ def fetch_slide_by_uuid(
         logger.info(f"Slide already cached: {cached_path}")
         return cached_path
 
+    with _download_lock(file_uuid):
+        # Another fetch may have finished downloading it while we waited.
+        cached_path = get_cached_slide_path(file_uuid, cache_dir)
+        if cached_path:
+            logger.info(f"Slide already cached: {cached_path}")
+            return cached_path
+        return _download_slide(file_uuid, cache_dir, token, progress_callback)
+
+
+def _download_slide(
+    file_uuid: str,
+    cache_dir: Path,
+    token: str | None,
+    progress_callback: Callable[[int, int], None] | None,
+) -> Path:
+    """Download into a hidden .part file and rename it when complete, so a
+    partial or failed download is never mistaken for a cached slide."""
     # Get metadata to determine filename
     metadata = get_slide_metadata(file_uuid, token)
     filename = metadata.get("file_name", f"{file_uuid}.svs")
@@ -1376,9 +1405,10 @@ def fetch_slide_by_uuid(
 
     bytes_downloaded = 0
     chunk_size = 8192  # 8KB chunks
+    part_path = slide_dir / f".{filename}.part"
 
     try:
-        with open(slide_path, "wb") as f:
+        with open(part_path, "wb") as f:
             for chunk in response.iter_content(chunk_size=chunk_size):
                 if chunk:
                     f.write(chunk)
@@ -1392,13 +1422,17 @@ def fetch_slide_by_uuid(
                             # Some progress callbacks can handle this gracefully
                             progress_callback(bytes_downloaded, bytes_downloaded)
 
+        if file_size and bytes_downloaded != file_size:
+            raise GDCNetworkError(
+                f"incomplete download ({bytes_downloaded} of {file_size} bytes)"
+            )
+        os.replace(part_path, slide_path)
         logger.info(f"Download complete: {slide_path}")
         return slide_path
 
     except Exception as e:
         # Clean up partial download
-        if slide_path.exists():
-            slide_path.unlink()
+        part_path.unlink(missing_ok=True)
         raise GDCNetworkError(f"Download failed: {e}") from e
 
 
