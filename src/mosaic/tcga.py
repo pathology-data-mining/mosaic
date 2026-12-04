@@ -1442,10 +1442,9 @@ def _download_slide(
                 if chunk:
                     f.write(chunk)
                     bytes_downloaded += len(chunk)
-                    # Report at most a few times a second: one update per
-                    # chunk (tens of thousands per slide) flooded the web UI's
-                    # event stream, so through the HF proxy the page never
-                    # received the fetch result.
+                    # Report at most a few times a second. One update per
+                    # 8 KB chunk meant tens of thousands of progress events
+                    # per slide, each sent to the browser.
                     now = time.monotonic()
                     done = bool(file_size) and bytes_downloaded >= file_size
                     if progress_callback and (
