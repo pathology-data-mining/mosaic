@@ -12,6 +12,7 @@ Public surface (re-exported by ``mosaic.ui.app`` for backward compatibility):
 """
 
 import os
+from collections import Counter, defaultdict, deque
 import tempfile
 import threading
 import time
@@ -57,26 +58,31 @@ def align_settings_to_slides(settings: pd.DataFrame, slide_names: list) -> pd.Da
     if len(slide_names) <= 1:
         return settings  # single slide: settings come from the dropdowns
     listed = [str(n) for n in settings["Slide"]]
-    missing = [n for n in slide_names if n not in listed]
-    extra = [n for n in listed if n not in slide_names]
-    duplicated = sorted({n for n in listed if listed.count(n) > 1})
-    if missing or extra or duplicated:
+    want, have = Counter(slide_names), Counter(listed)
+    if want != have:
         problems = []
+        missing = sorted(n for n in want if have[n] < want[n])
+        extra = sorted(n for n in have if want[n] < have[n] and n not in want)
+        miscounted = sorted(n for n in have if n in want and have[n] > want[n])
         if missing:
             problems.append(f"no settings row for {', '.join(missing)}")
         if extra:
             problems.append(
                 f"settings for slides that weren't uploaded: {', '.join(extra)}"
             )
-        if duplicated:
-            problems.append(f"more than one row for {', '.join(duplicated)}")
+        if miscounted:
+            problems.append(f"too many rows for {', '.join(miscounted)}")
         raise gr.Error(
             "The settings don't match the uploaded slides: "
             + "; ".join(problems)
-            + ". The Slide column must name each uploaded file exactly once."
+            + ". The Slide column must list each uploaded file once."
         )
-    order = {name: i for i, name in enumerate(listed)}
-    return settings.iloc[[order[n] for n in slide_names]].reset_index(drop=True)
+    # Same-named slides (e.g. two uploads called slide.svs) pair in order.
+    positions = defaultdict(deque)
+    for i, name in enumerate(listed):
+        positions[name].append(i)
+    order = [positions[name].popleft() for name in slide_names]
+    return settings.iloc[order].reset_index(drop=True)
 
 
 def _slide_path(slide) -> str:

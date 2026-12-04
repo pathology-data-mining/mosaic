@@ -252,7 +252,17 @@ def test_settings_rows_are_matched_to_slides_by_name():
     dup = pd.DataFrame(
         {"Slide": ["a.svs", "a.svs"], "Cancer Subtype": ["COAD", "LUAD"]}
     )
-    with pytest.raises(gr.Error, match="more than one row"):
+    with pytest.raises(gr.Error, match="no settings row for b.svs"):
         align_settings_to_slides(dup, ["a.svs", "b.svs"])
+    # two uploads that share a file name pair in upload order (not an error)
+    same = align_settings_to_slides(dup, ["a.svs", "a.svs"])
+    assert list(same["Cancer Subtype"]) == ["COAD", "LUAD"]
+    with pytest.raises(gr.Error, match="too many rows for a.svs"):
+        align_settings_to_slides(
+            pd.DataFrame(
+                {"Slide": ["a.svs", "a.svs", "b.svs"], "Cancer Subtype": ["X"] * 3}
+            ),
+            ["a.svs", "b.svs", "c.svs"],
+        )
     # one slide: settings come from the dropdowns, names not checked
     assert align_settings_to_slides(wrong.iloc[:1], ["x.svs"]) is not None
