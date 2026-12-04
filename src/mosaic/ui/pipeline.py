@@ -48,6 +48,7 @@ from mosaic.run_control import AnalysisStopped, RunControl
 from mosaic.settings import (
     DEFAULT_PALADIN_WEIGHTS,
     default_sample_ids,
+    fill_blank_sample_ids,
     sample_metadata_conflicts,
 )
 
@@ -412,10 +413,11 @@ def analyze_slides(
 
     # Build sample groups: sample_id → list of (idx, slide_path, row)
     # When all sample IDs are unique, this is identical to the original per-slide loop.
+    settings_input = fill_blank_sample_ids(settings_input)
     sample_groups: dict = {}
     for idx in range(len(slides)):
         row = settings_input.iloc[idx]
-        sid = str(row.get("Sample ID", "")) or Path(str(row["Slide"])).stem
+        sid = str(row["Sample ID"])
         sample_groups.setdefault(sid, []).append((idx, slides[idx], row))
 
     is_multi_slide = any(len(v) > 1 for v in sample_groups.values())

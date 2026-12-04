@@ -116,3 +116,15 @@ def _accept_fake_slides(request, monkeypatch):
     except Exception:  # pylint: disable=broad-except
         return
     monkeypatch.setattr(pipeline, "slide_read_error", lambda path: None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_health_after_test():
+    """A test that makes the pipeline fail marks the process unhealthy; without
+    a reset every later analysis test fails with "unrecoverable GPU error"."""
+    yield
+    try:
+        from mosaic import health
+    except Exception:  # pylint: disable=broad-except
+        return
+    health._reset_for_tests()

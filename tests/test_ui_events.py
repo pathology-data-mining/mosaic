@@ -204,6 +204,56 @@ class TestGeneratorBehavior:
         sites = sorted(c.kwargs["tissue_site"] for c in mock_analyze.call_args_list)
         assert sites == ["Liver", "Lung", "Ovary"]
 
+    @patch("mosaic.ui.pipeline.aggregate_sample_features")
+    @patch("mosaic.ui.pipeline.load_all_models")
+    @patch("mosaic.ui.pipeline.analyze_slide")
+    @patch("mosaic.ui.app.create_user_directory")
+    def test_blank_sample_ids_never_group_slides(
+        self,
+        mock_create_dir,
+        mock_analyze,
+        mock_load_models,
+        mock_aggregate,
+        sample_files_multiple,
+        mock_model_cache,
+        mock_cancer_subtype_maps,
+        temp_output_dir,
+    ):
+        """Empty, None and NaN Sample IDs used to become "", "None" and "nan",
+        silently merging those slides into one sample."""
+        set_cancer_subtype_maps(*mock_cancer_subtype_maps)
+        mock_create_dir.return_value = temp_output_dir
+        mock_load_models.return_value = mock_model_cache
+        mock_analyze.side_effect = self._fresh_results
+
+        settings_df = pd.DataFrame(
+            {
+                "Slide": ["test_slide_1.svs", "test_slide_2.svs", "test_slide_3.svs"],
+                "Site Type": ["Primary"] * 3,
+                "Sex": ["Male"] * 3,
+                "Tissue Site": ["Liver"] * 3,
+                "Cancer Subtype": ["Unknown"] * 3,
+                "Segmentation Config": ["Biopsy"] * 3,
+                "Sample ID": [None, float("nan"), None],
+            }
+        )
+        list(
+            analyze_slides(
+                sample_files_multiple,
+                settings_df,
+                "Primary",
+                "Male",
+                "Unknown",
+                "Unknown",
+                "",
+                "Biopsy",
+                temp_output_dir,
+            )
+        )
+
+        assert mock_analyze.call_count == 3
+        mock_aggregate.assert_not_called()
+
     @patch("mosaic.user_results.save_analysis_results")
     @patch("mosaic.ui.pipeline.analyze_slide")
     @patch("mosaic.ui.app.create_user_directory")
