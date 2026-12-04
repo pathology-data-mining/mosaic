@@ -404,11 +404,11 @@ def analyze_slides(
     yield (
         gr.skip(),  # settings_input (unchanged)
         [],  # slide_masks (empty initially)
-        gr.skip(),  # aeon_output_table (unchanged)
-        gr.skip(),  # aeon_note (unchanged)
+        gr.update(visible=False),  # aeon_output_table: previous run's results
+        gr.update(visible=False),  # aeon_note
         gr.DownloadButton(visible=False),  # aeon_download_button (hidden)
-        gr.skip(),  # paladin_output_table (unchanged)
-        gr.skip(),  # paladin_note (unchanged)
+        None,  # paladin_output_table: cleared (stays visible: progress anchor)
+        gr.update(visible=False),  # paladin_note
         gr.DownloadButton(visible=False),  # paladin_download_button (hidden)
         user_dir,  # user_dir_state (unchanged)
         gr.update(interactive=False),  # Disable analyze button
