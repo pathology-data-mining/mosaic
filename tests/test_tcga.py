@@ -1764,8 +1764,8 @@ def test_short_barcode_prefers_diagnostic_slide():
 
 
 def test_download_progress_is_throttled(tmp_path, monkeypatch):
-    """Progress per chunk flooded the UI's event stream; report at most a few
-    times a second, plus the final update."""
+    """Progress is reported at most a few times a second (plus the final
+    update), not once per chunk."""
     from mosaic import tcga
 
     chunks = [b"x" * 10] * 1000
