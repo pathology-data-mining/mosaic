@@ -102,6 +102,14 @@ def _slide_path(slide) -> str:
 
 
 AEON_NOTE = "> **Confidence (0–1):** Higher = more likely the correct diagnosis."
+PALADIN_COLUMNS = ["Slide", "Cancer Subtype", "Biomarker", "Prob. Present", "Weights"]
+
+
+def empty_paladin_table() -> pd.DataFrame:
+    """An empty Paladin table with its columns, for clearing results."""
+    return pd.DataFrame(columns=PALADIN_COLUMNS)
+
+
 PALADIN_NOTE = (
     "> **Prob. Present (0–1):** Probability a genomic alteration is present. "
     "Near 1.0 = likely present, near 0.0 = likely absent. "
@@ -486,7 +494,10 @@ def analyze_slides(
         gr.update(visible=False),  # aeon_output_table: previous run's results
         gr.update(visible=False),  # aeon_note
         gr.DownloadButton(visible=False),  # aeon_download_button (hidden)
-        None,  # paladin_output_table: cleared (stays visible: progress anchor)
+        # Cleared as an update, not a bare value: Gradio streams a generator's
+        # outputs as diffs, and a value followed by gr.skip() diffs to "delete
+        # data", which makes the browser's table throw and drop later updates.
+        gr.update(value=empty_paladin_table()),  # paladin_output_table
         gr.update(visible=False),  # paladin_note
         gr.DownloadButton(visible=False),  # paladin_download_button (hidden)
         user_dir,  # user_dir_state (unchanged)

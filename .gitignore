@@ -46,3 +46,4 @@ logs/
 # Tesla P40 environment (make install-p40)
 .build/
 mosaic-p40/
+integration/ui/screenshots/

@@ -614,7 +614,8 @@ Here are the main Makefile targets:
 - `make test-cli` - Run only CLI tests
 - `make test-verbose` - Run tests with verbose output and show print statements
 - `make test-specific` - Run specific test (usage: `make test-specific TEST=tests/test_cli.py::TestClass::test_method`)
-- `make test-integration` - Run the Gradio UI/CLI integration tests (real server, mocked models; runs in CI)
+- `make test-integration` - Run the Gradio UI/CLI integration tests, including the Playwright browser tests (real server, mocked models; runs in CI)
+- `make test-browser` - Run only the browser tests (`uv run playwright install chromium` first)
 - `make test-e2e` / `make test-e2e-headed` - Run end-to-end browser tests (GPU, models and test slide; `--e2e`)
 - `make test-e2e-slurm` / `make test-e2e-slurm-firefox` - Submit the end-to-end tests to SLURM
 - `make e2e-hf-space` - End-to-end check of the deployed HF Space (needs only Playwright)

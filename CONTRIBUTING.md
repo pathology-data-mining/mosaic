@@ -60,6 +60,11 @@ Run the integration tests (real Gradio server, models mocked; no GPU needed):
 make test-integration
 ```
 
+They include Playwright browser tests (`integration/ui/`), which drive the real
+UI in Chromium with analysis and GDC downloads faked. Install Chromium once with
+`uv run playwright install chromium`; run just these with `make test-browser`.
+A failed browser test saves a screenshot to `integration/ui/screenshots/`.
+
 Run end-to-end and golden-value tests (GPU node with models; skipped without `--e2e`):
 
 ```bash
@@ -289,7 +294,7 @@ The workflows reference these secrets (Settings → Secrets and variables → Ac
 
 The project includes several GitHub Actions workflows:
 
-- **`tests.yml`** - On pushes and PRs to main/dev, Python 3.10 and 3.11: `uv lock --check`, `uv sync --locked`, `make test-coverage` (unit tests) and `make test-integration`
+- **`tests.yml`** - On pushes and PRs to main/dev, Python 3.10 and 3.11: `uv lock --check`, `uv sync --locked`, `make test-coverage` (unit tests) and `make test-integration` (with Chromium installed for the browser tests in `integration/ui/`)
 - **`code-quality.yml`** - black formatting check (blocking) and pylint (non-blocking)
 - **`docker.yml`** - Builds, smoke-tests and pushes Docker images:
   - Builds on pushes to main/dev, `v*` tags and PRs to main

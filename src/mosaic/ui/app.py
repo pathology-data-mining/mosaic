@@ -62,7 +62,9 @@ from mosaic.ui import pipeline as _pipeline
 # Backward-compatible re-exports — external callers (tests, gradio_app.py) import
 # these names from ``mosaic.ui.app`` and must continue to work unchanged.
 from mosaic.ui.pipeline import (  # noqa: F401
+    PALADIN_COLUMNS,
     analyze_slides,
+    empty_paladin_table,
     set_cancer_subtype_maps,
     cancer_subtype_name_map,
 )
@@ -453,6 +455,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     label="Upload H&E Whole Slide Image (SVS or TIFF format)",
                     file_types=[".svs", ".tiff", ".tif"],
                     file_count="multiple",
+                    elem_id="slide-upload",
                 )
 
                 # Storage usage indicator (shown for logged-in users or local mode)
@@ -579,6 +582,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                         file_types=[".csv"],
                         label="Upload Settings CSV",
                         visible=False,
+                        elem_id="settings-csv",
                     )
 
                 with gr.Row():
@@ -613,13 +617,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     visible=False,
                 )
                 paladin_output_table = gr.Dataframe(
-                    headers=[
-                        "Slide",
-                        "Cancer Subtype",
-                        "Biomarker",
-                        "Prob. Present",
-                        "Weights",
-                    ],
+                    headers=PALADIN_COLUMNS,
                     label="Paladin — Biomarker Predictions",
                     # Explicit datatype per column is required: without it
                     # Gradio's table freezes the browser after results arrive.
@@ -703,7 +701,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 gr.update(visible=False),  # aeon_output_table
                 gr.update(visible=False),  # aeon_note
                 gr.update(visible=False),  # aeon_download_button
-                None,  # paladin_output_table (kept visible: progress anchor)
+                empty_paladin_table(),  # paladin_output_table (kept visible)
                 gr.update(visible=False),  # paladin_note
                 gr.update(visible=False),  # paladin_download_button
             )
@@ -1424,6 +1422,10 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             fetch_button,
             *slide_setting_outputs,
             paladin_weights_radio,
+            # the run has read its settings; edits now would sit next to
+            # results computed with the old ones
+            settings_input,
+            settings_csv,
         ]
 
         def lock_inputs(locked: bool):
@@ -1545,7 +1547,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             return (
                 None,  # input_slides
                 None,  # slide_masks
-                None,  # paladin_output_table
+                empty_paladin_table(),  # paladin_output_table
                 gr.Markdown(visible=False),  # paladin_note
                 gr.DownloadButton(visible=False),  # paladin_download_button
                 gr.Dataframe(visible=False),  # aeon_output_table

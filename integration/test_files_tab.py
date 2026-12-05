@@ -10,7 +10,9 @@ from mosaic.user_storage import delete_user_slide, get_slide_path, save_uploaded
 
 
 def _text(component):
-    return str(component.get("value", component) if isinstance(component, dict) else component)
+    return str(
+        component.get("value", component) if isinstance(component, dict) else component
+    )
 
 
 @pytest.fixture
