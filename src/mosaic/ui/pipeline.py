@@ -106,8 +106,7 @@ PALADIN_COLUMNS = ["Slide", "Cancer Subtype", "Biomarker", "Prob. Present", "Wei
 
 
 def empty_paladin_table() -> pd.DataFrame:
-    """Clears the Paladin table. A bare None reaches the browser unprocessed
-    and Gradio's Dataframe throws reading its (undefined) data."""
+    """An empty Paladin table with its columns, for clearing results."""
     return pd.DataFrame(columns=PALADIN_COLUMNS)
 
 

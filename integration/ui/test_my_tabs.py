@@ -2,6 +2,8 @@
 
 import zipfile
 
+from ui_support import write_settings_csv
+
 
 def _rows(ui, header):
     table = ui.page.locator(f"table:has(th:has-text('{header}'))").last
@@ -71,11 +73,9 @@ def test_my_results_lists_a_finished_run_with_its_details_and_zip(ui):
 
 
 def test_a_grouped_sample_is_saved_as_one_result(ui, tmp_path):
-    from test_settings import _csv
-
     ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
     ui.upload_settings_csv(
-        _csv(
+        write_settings_csv(
             tmp_path,
             [
                 ["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P1"],

@@ -1,5 +1,7 @@
 """Fetching TCGA slides: examples, typed IDs, errors and the results cache."""
 
+from ui_support import TCGA_UUIDS
+
 LUAD = "TCGA-86-8074-01Z-00-DX1"
 BLCA = "TCGA-G2-A2ES-01Z-00-DX1"
 STAD = "TCGA-HU-A4GJ-01Z-00-DX1"
@@ -71,8 +73,6 @@ def test_changed_settings_are_not_served_from_the_cache(ui):
 
 
 def test_fetch_by_uuid_shows_the_barcode(ui):
-    from conftest import TCGA_UUIDS
-
     ui.tcga_mode()
     ui.fetch(TCGA_UUIDS[STAD])
     ui.wait_fetched(STAD)

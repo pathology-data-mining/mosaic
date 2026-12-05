@@ -1,6 +1,6 @@
 """Settings follow the slide they belong to; tables and CSVs per slide."""
 
-import csv
+from ui_support import write_settings_csv
 
 DEFAULTS = {
     "Site Type": "Primary",
@@ -10,25 +10,6 @@ DEFAULTS = {
     "Segmentation Config": "Biopsy",
 }
 LUAD = "TCGA-86-8074-01Z-00-DX1"
-
-
-def _csv(tmp_path, rows):
-    path = tmp_path / "settings.csv"
-    with open(path, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "Slide",
-                "Site Type",
-                "Sex",
-                "Tissue Site",
-                "Cancer Subtype",
-                "Segmentation Config",
-                "Sample ID",
-            ]
-        )
-        writer.writerows(rows)
-    return str(path)
 
 
 def test_settings_chosen_before_uploading_are_kept(ui):
@@ -82,7 +63,7 @@ def test_several_slides_get_a_settings_table_with_their_own_sample_ids(ui):
 def test_a_settings_csv_groups_slides_into_samples(ui, tmp_path):
     ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"), ui.fakes.slide("c.svs"))
     ui.upload_settings_csv(
-        _csv(
+        write_settings_csv(
             tmp_path,
             [
                 ["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P1"],
@@ -102,7 +83,7 @@ def test_a_settings_csv_groups_slides_into_samples(ui, tmp_path):
 def test_a_settings_csv_with_invalid_values_explains_the_corrections(ui, tmp_path):
     ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
     ui.upload_settings_csv(
-        _csv(
+        write_settings_csv(
             tmp_path,
             [
                 ["a.svs", "Primary", "F", "Lung", "Not A Subtype", "Biopsy", "a"],
@@ -119,7 +100,7 @@ def test_a_settings_csv_with_invalid_values_explains_the_corrections(ui, tmp_pat
 def test_settings_that_do_not_match_the_slides_are_refused(ui, tmp_path):
     ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
     ui.upload_settings_csv(
-        _csv(
+        write_settings_csv(
             tmp_path,
             [
                 ["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "a"],

@@ -455,6 +455,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                     label="Upload H&E Whole Slide Image (SVS or TIFF format)",
                     file_types=[".svs", ".tiff", ".tif"],
                     file_count="multiple",
+                    elem_id="slide-upload",
                 )
 
                 # Storage usage indicator (shown for logged-in users or local mode)
@@ -581,6 +582,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                         file_types=[".csv"],
                         label="Upload Settings CSV",
                         visible=False,
+                        elem_id="settings-csv",
                     )
 
                 with gr.Row():

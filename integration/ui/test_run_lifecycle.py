@@ -10,13 +10,9 @@ def _locked_state(ui, multi=True):
         "subtype": ui.field("Cancer Subtype").is_enabled(),
         "mode": ui.page.get_by_role("radio", name="Fetch from TCGA").is_enabled(),
         # a locked File component renders no file input at all
-        "upload": ui.page.locator(
-            '.block:has-text("Upload H&E") input[type="file"]'
-        ).count()
-        > 0,
+        "upload": ui.page.locator('#slide-upload input[type="file"]').count() > 0,
         # shown only with several slides
-        "settings_csv": ui.page.locator('input[type="file"][accept*=".csv"]').count()
-        > 0,
+        "settings_csv": ui.page.locator('#settings-csv input[type="file"]').count() > 0,
     }
     if not multi:
         del state["settings_csv"]
