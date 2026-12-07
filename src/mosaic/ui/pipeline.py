@@ -167,6 +167,26 @@ def _save_to_my_results(user_info, **result) -> None:
         logger.warning(f"Failed to save user results (non-fatal): {e}")
 
 
+def _no_biomarker_note(sample_id, aeon_results, paladin_results, subtype_given):
+    """Explain a sample without biomarker predictions, or None if it has some.
+
+    Paladin has models for about 40 cancer subtypes while Aeon predicts over
+    100, so a sample whose subtype has no models gets no Paladin rows at all.
+    Aeon's table holds the subtype Paladin used (a given subtype at 1.0).
+    """
+    if paladin_results is not None and len(paladin_results) > 0:
+        return None
+    if aeon_results is None or len(aeon_results) == 0:
+        return None  # nothing was analyzed (e.g. no tissue); reported elsewhere
+    code = str(aeon_results.index[0])
+    source = "the cancer subtype given" if subtype_given else "Aeon's top prediction"
+    return (
+        f"> **No biomarker predictions for {sample_id}:** Paladin has no models "
+        f"for {get_oncotree_code_name(code)} ({code}), {source}. If the slide "
+        "is another subtype, set Cancer Subtype to run that subtype's biomarkers."
+    )
+
+
 def _save_mask_as_png(mask_image, name):
     """Downsample and save a PIL mask image as PNG for the browser Gallery.
 
@@ -468,6 +488,7 @@ def analyze_slides(
     all_slide_masks = []
     all_aeon_results = []
     all_paladin_results = []
+    no_biomarker_notes = []
     cached_slides = 0
 
     # Log analysis start event
@@ -787,6 +808,14 @@ def analyze_slides(
                 )
 
                 # Collect results
+                note = _no_biomarker_note(
+                    sample_id,
+                    aeon_results,
+                    paladin_results,
+                    row["Cancer Subtype"] not in ("Unknown", None, ""),
+                )
+                if note:
+                    no_biomarker_notes.append(note)
                 if slide_mask is not None:
                     mask_filename = (
                         f"{Path(slide_name).stem}_{analysis_id[:8]}_mask.png"
@@ -955,6 +984,14 @@ def analyze_slides(
                 )
 
                 # Collect results for this sample
+                note = _no_biomarker_note(
+                    sample_id,
+                    aeon_results,
+                    paladin_results,
+                    first_row["Cancer Subtype"] not in ("Unknown", None, ""),
+                )
+                if note:
+                    no_biomarker_notes.append(note)
                 all_slide_masks.extend(per_slide_masks)
                 if aeon_results is not None:
                     aeon_results = aeon_results.rename(
@@ -1160,6 +1197,7 @@ def analyze_slides(
                     *([stopped_note] if stopped_note else []),
                     *failure_notes,
                     *msi_notes,
+                    *no_biomarker_notes,
                     f"<small>Run info: {format_provenance(run_provenance)}</small>",
                 ]
             ),
@@ -1169,6 +1207,20 @@ def analyze_slides(
         # (the full name is in the Aeon table) so rows stay one line high.
         combined_paladin_results["Cancer Subtype"] = subtype_codes.values
         combined_paladin_results = combined_paladin_results[~failed.values]
+
+    elif no_biomarker_notes:
+        # No sample had biomarker predictions: say why instead of leaving
+        # the Paladin section empty.
+        paladin_note_update = gr.update(
+            value="\n\n".join(
+                [
+                    *([stopped_note] if stopped_note else []),
+                    *no_biomarker_notes,
+                    f"<small>Run info: {format_provenance(run_provenance)}</small>",
+                ]
+            ),
+            visible=True,
+        )
 
     progress(1.0, desc="All done!")
 
