@@ -31,6 +31,12 @@ FAKE_REVERSED_MAP = {v: k for k, v in FAKE_CANCER_SUBTYPE_MAP.items()}
 FAKE_CANCER_SUBTYPES = ["LUAD"]
 
 
+@pytest.fixture(autouse=True)
+def _slide_reader_ok(monkeypatch):
+    """mussel (the slide reader) is mocked here; the CLI still checks paths."""
+    monkeypatch.setattr("mosaic.slide_validation.slide_read_error", lambda path: None)
+
+
 @pytest.fixture()
 def fake_slide(tmp_path) -> Path:
     """A tiny 256×256 TIFF saved with an .svs extension."""
@@ -94,7 +100,7 @@ def _make_download_metadata_mock():
 
 COMMON_PATCHES = [
     # Prevent any real model/metadata downloads
-    patch("mosaic.gradio_app.download_and_process_models"),
+    patch("mosaic.gradio_app.download_models"),
     patch("mosaic.gradio_app.download_metadata"),
     # Never hit HuggingFace
     patch("mosaic.model_download.snapshot_download", return_value="/fake/cache"),
@@ -159,7 +165,7 @@ class TestSingleSlideCLI:
                 side_effect=lambda code: f"Mock {code}",
             ),
             patch(
-                "mosaic.gradio_app.download_and_process_models",
+                "mosaic.gradio_app.download_models",
                 side_effect=mock_download,
             ),
             patch("mosaic.gradio_app.download_metadata", side_effect=mock_download),
@@ -204,7 +210,8 @@ class TestSingleSlideCLI:
         )
         df = pd.read_csv(output_dir / "test_slide_aeon_results.csv")
         assert "Cancer Subtype" in df.columns
-        assert "LUAD" in df["Cancer Subtype"].values
+        # "Name (CODE)", as in the combined CSVs and the web UI's downloads
+        assert df["Cancer Subtype"].str.endswith("(LUAD)").any()
 
     def test_paladin_csv_created(
         self, fake_slide, output_dir, fake_mask, fake_aeon_df, fake_paladin_df
@@ -227,8 +234,9 @@ class TestSingleSlideCLI:
         assert len(df) >= 1
         assert "Biomarker" in df.columns
 
-    def test_missing_sex_raises(self, fake_slide, output_dir):
-        """CLI raises ValueError when --sex is omitted for single-slide mode."""
+    def test_missing_sex_raises(self, fake_slide, output_dir, capsys):
+        """Without --sex (Aeon must run) the CLI stops before loading models,
+        with a one-line error and exit code 2."""
         mock_download = _make_download_metadata_mock()
         argv = [
             "mosaic",
@@ -241,7 +249,7 @@ class TestSingleSlideCLI:
         with (
             patch.object(sys, "argv", argv),
             patch(
-                "mosaic.gradio_app.download_and_process_models",
+                "mosaic.gradio_app.download_models",
                 side_effect=mock_download,
             ),
             patch("mosaic.gradio_app.download_metadata", side_effect=mock_download),
@@ -251,10 +259,13 @@ class TestSingleSlideCLI:
             ),
             patch("mosaic.model_download.set_data_directory"),
         ):
-            with pytest.raises(ValueError, match="Sex is required"):
+            with pytest.raises(SystemExit) as exit_info:
                 from mosaic.gradio_app import main
 
                 main()
+        assert exit_info.value.code == 2
+        err = capsys.readouterr().err
+        assert "mosaic: error: Sex is required" in err and "Traceback" not in err
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +318,7 @@ class TestBatchCLI:
                 side_effect=lambda code: f"Mock {code}",
             ),
             patch(
-                "mosaic.gradio_app.download_and_process_models",
+                "mosaic.gradio_app.download_models",
                 side_effect=mock_download,
             ),
             patch("mosaic.gradio_app.download_metadata", side_effect=mock_download),
@@ -396,7 +407,7 @@ class TestBatchCLI:
                 side_effect=lambda code: f"Mock {code}",
             ),
             patch(
-                "mosaic.gradio_app.download_and_process_models",
+                "mosaic.gradio_app.download_models",
                 side_effect=mock_download,
             ),
             patch("mosaic.gradio_app.download_metadata", side_effect=mock_download),
@@ -440,7 +451,7 @@ class TestBatchCLI:
                 side_effect=lambda code: f"Mock {code}",
             ),
             patch(
-                "mosaic.gradio_app.download_and_process_models",
+                "mosaic.gradio_app.download_models",
                 side_effect=mock_download,
             ),
             patch("mosaic.gradio_app.download_metadata", side_effect=mock_download),

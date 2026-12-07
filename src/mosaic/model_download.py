@@ -103,7 +103,10 @@ def download_core_models():
     # Download Optimus weights into the HF cache, where timm's
     # "hf-hub:repo@revision" loader finds them. Only the files: building the
     # model here (as before) held ~9 GB of host RAM just to warm the cache.
-    logger.info("Downloading Optimus model (~4.5GB)...")
+    if _optimus_cached():
+        logger.info("Optimus model already cached")
+    else:
+        logger.info("Downloading Optimus model (~4.5GB)...")
     for filename in OPTIMUS_FILES:
         hf_hub_download(
             repo_id=OPTIMUS_REPO, filename=filename, revision=OPTIMUS_REVISION
@@ -137,6 +140,30 @@ def download_paladin_models(include_all: bool = False):
     logger.info(f"✅ Paladin models downloaded successfully to: {cache_dir}")
 
 
+def _optimus_cached() -> bool:
+    """True if every Optimus file is already in the HuggingFace cache."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        return all(
+            isinstance(
+                try_to_load_from_cache(
+                    OPTIMUS_REPO, filename, revision=OPTIMUS_REVISION
+                ),
+                str,
+            )
+            for filename in OPTIMUS_FILES
+        )
+    except Exception:  # pylint: disable=broad-except
+        return False
+
+
+def download_models():
+    """Download the core and all Paladin models (not the metadata)."""
+    download_core_models()
+    download_paladin_models(include_all=True)
+
+
 def download_and_process_models():
     """Download all models and initialize cancer subtype mappings.
 
@@ -146,6 +173,5 @@ def download_and_process_models():
         tuple: (cancer_subtype_name_map, reversed_cancer_subtype_name_map, cancer_subtypes)
     """
     result = download_metadata()
-    download_core_models()
-    download_paladin_models(include_all=True)
+    download_models()
     return result

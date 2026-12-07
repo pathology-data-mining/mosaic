@@ -15,11 +15,18 @@ import pandas as pd
 from argparse import Namespace
 
 
+@pytest.fixture(autouse=True)
+def _no_model_download():
+    """CLI runs download models after their inputs pass; never in unit tests."""
+    with patch("mosaic.gradio_app.download_models") as mock:
+        yield mock
+
+
 class TestArgumentParsing:
     """Test CLI argument parsing and mode routing."""
 
     @patch("mosaic.gradio_app.launch_gradio")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     @patch("sys.argv", ["mosaic"])
     def test_no_arguments_launches_web_interface(self, mock_download, mock_launch):
         """Test no arguments routes to web interface mode."""
@@ -34,7 +41,7 @@ class TestArgumentParsing:
         assert mock_launch.call_count == 1
 
     @patch("mosaic.cli.runners.analyze_slide")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     @patch(
         "sys.argv",
         ["mosaic", "--slide-path", "test.svs", "--output-dir", "out", "--sex", "Male"],
@@ -56,8 +63,7 @@ class TestArgumentParsing:
     @patch("mosaic.cli.runners.load_settings")
     @patch("mosaic.cli.runners.normalize_settings")
     @patch("mosaic.cli.runners.analyze_slide")
-    @patch("mosaic.gradio_app.download_and_process_models")
-    @patch("sys.argv", ["mosaic", "--slide-csv", "test.csv", "--output-dir", "out"])
+    @patch("mosaic.gradio_app.download_metadata")
     def test_slide_csv_routes_to_batch_mode(
         self,
         mock_download,
@@ -65,6 +71,7 @@ class TestArgumentParsing:
         mock_normalize,
         mock_load_settings,
         mock_load_models,
+        sample_csv_valid,
     ):
         """Test --slide-csv routes to batch mode."""
         mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
@@ -72,7 +79,7 @@ class TestArgumentParsing:
             {
                 "Slide": ["test.svs"],
                 "Site Type": ["Primary"],
-                "Sex": ["Unknown"],
+                "Sex": ["Male"],  # "Unknown" is no sex: Aeon would need one
                 "Tissue Site": ["Unknown"],
                 "Cancer Subtype": ["Unknown"],
                 # "IHC Subtype": [""],  # Not yet in use
@@ -89,7 +96,8 @@ class TestArgumentParsing:
 
         from mosaic.gradio_app import main
 
-        with patch("mosaic.cli.runners.Path.mkdir"):
+        argv = ["mosaic", "--slide-csv", sample_csv_valid, "--output-dir", "out"]
+        with patch("sys.argv", argv), patch("mosaic.cli.runners.Path.mkdir"):
             main()
 
         # Should call load_all_models (batch mode)
@@ -119,7 +127,7 @@ class TestPaladinWeightsFlag:
 
     @patch("mosaic.cli.runners.Path.mkdir")
     @patch("mosaic.cli.runners.analyze_slide")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_single_slide_passes_weights(
         self, mock_download, mock_analyze, mock_mkdir, cli_args_single
     ):
@@ -142,7 +150,7 @@ class TestSingleSlideMode:
 
     @patch("mosaic.cli.runners.Path.mkdir")
     @patch("mosaic.cli.runners.analyze_slide")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_analyze_slide_called_with_correct_params(
         self, mock_download, mock_analyze, mock_mkdir, cli_args_single
     ):
@@ -170,7 +178,7 @@ class TestSingleSlideMode:
     @patch("PIL.Image.Image.save")
     @patch("mosaic.cli.runners.Path.mkdir")
     @patch("mosaic.cli.runners.analyze_slide")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_output_files_saved_correctly(
         self,
         mock_download,
@@ -202,7 +210,7 @@ class TestSingleSlideMode:
         # Verify save was called for mask
         assert mock_save.called
 
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_known_cancer_subtype_does_not_require_sex(
         self, mock_download, cli_args_single
     ):
@@ -260,7 +268,7 @@ class TestBatchCsvMode:
     @patch("mosaic.cli.runners.analyze_slide")
     @patch("mosaic.cli.runners.normalize_settings")
     @patch("mosaic.cli.runners.load_settings")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_load_all_models_called_once(
         self,
         mock_download,
@@ -276,7 +284,11 @@ class TestBatchCsvMode:
         """Test load_all_models called once in batch mode."""
         from PIL import Image
 
-        mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
+        mock_download.return_value = (
+            {"Unknown": "UNK", "Lung Adenocarcinoma (LUAD)": "LUAD"},
+            {"UNK": "Unknown", "LUAD": "Lung Adenocarcinoma (LUAD)"},
+            ["LUAD"],
+        )
         mock_load_settings.return_value = sample_settings_df
         mock_normalize.return_value = (sample_settings_df, [])
 
@@ -399,7 +411,7 @@ class TestBatchCsvMode:
     @patch("mosaic.cli.runners.analyze_slide")
     @patch("mosaic.cli.runners.normalize_settings")
     @patch("mosaic.cli.runners.load_settings")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_combined_outputs_generated(
         self,
         mock_download,
@@ -468,7 +480,7 @@ class TestBatchCsvMode:
     @patch("mosaic.cli.runners.analyze_slide")
     @patch("mosaic.cli.runners.normalize_settings")
     @patch("mosaic.cli.runners.load_settings")
-    @patch("mosaic.gradio_app.download_and_process_models")
+    @patch("mosaic.gradio_app.download_metadata")
     def test_batch_mode_logs_normalize_settings_warnings(
         self,
         mock_download,
@@ -488,7 +500,11 @@ class TestBatchCsvMode:
         """
         from PIL import Image
 
-        mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
+        mock_download.return_value = (
+            {"Unknown": "UNK", "Lung Adenocarcinoma (LUAD)": "LUAD"},
+            {"UNK": "Unknown", "LUAD": "Lung Adenocarcinoma (LUAD)"},
+            ["LUAD"],
+        )
         mock_load_settings.return_value = sample_settings_df
         # normalize_settings always returns a (df, warnings) tuple — never a sentinel.
         mock_normalize.return_value = (sample_settings_df, ["Some validation warning"])

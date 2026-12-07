@@ -60,6 +60,7 @@ mosaic/
 │   ├── gradio_app.py              # Mode routing (single slide / batch / web UI)
 │   ├── cli/
 │   │   ├── args.py               # Argument parser
+│   │   ├── validation.py         # Checks slides, CSV and settings before models load
 │   │   └── runners.py            # Single-slide and batch CLI runs (+ run_metadata.json)
 │   ├── analysis.py                # Core slide analysis pipeline
 │   ├── model_manager.py           # ModelCache: load-once model caching
@@ -318,7 +319,7 @@ make pre-commit-uninstall  # Remove hooks
 - `tcga.py` - fetches TCGA slides from GDC by UUID/barcode, caches slides and results
 - `user_storage.py` / `user_results.py` - per-user ephemeral slide storage (quota) and saved results on HF Spaces
 - `telemetry/` - usage, cost and failure events (web UI only)
-- `cli/args.py`, `cli/runners.py` - CLI parser and single-slide/batch runners
+- `cli/args.py`, `cli/validation.py`, `cli/runners.py` - CLI parser, input validation (before any model loads) and single-slide/batch runners
 
 #### `src/mosaic/hardware.py` - Hardware Detection
 **Purpose**: Centralized GPU detection and configuration
