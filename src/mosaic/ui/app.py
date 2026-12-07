@@ -75,9 +75,30 @@ current_dir = Path(__file__).parent.parent
 # On phones the result tables squeezed their columns until values broke
 # mid-word; keep a readable width and let the table scroll sideways instead.
 _NARROW_CSS = """
+/* Per-slide settings: long file names used to wrap one letter per line in a
+   squeezed Slide column, and Sample ID was pushed out of view. Names (and
+   Sample IDs, which default to them) break anywhere and stop at two lines;
+   headers may wrap so the columns fit. */
+#settings-table td[data-col="0"] span.text,
+#settings-table td[data-col="6"] span.text {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#settings-table th span.text { white-space: normal; }
+#settings-table td:not([data-col="0"]):not([data-col="6"]) span.text,
+#settings-table th span.text {
+  overflow-wrap: break-word;  /* split a word only if it cannot fit */
+  word-break: normal;
+}
+#settings-table table { font-size: var(--text-sm); }
 @media (max-width: 640px) {
-  #paladin-results-table table, #aeon-results-table table { min-width: 600px; }
-  #paladin-results-table .table-wrap, #aeon-results-table .table-wrap {
+  #paladin-results-table table, #aeon-results-table table,
+  #settings-table table { min-width: 600px; }
+  #paladin-results-table .table-wrap, #aeon-results-table .table-wrap,
+  #settings-table .table-wrap {
     overflow-x: auto;
   }
 }
@@ -226,9 +247,9 @@ def launch_gradio(server_name, server_port, share):
 3. Click "Fetch Slide" (clicking an example fetches it directly) - metadata will auto-fill the dropdowns
 4. Review/adjust settings, then click "Analyze"
 
-**Batch Processing:**
-- Upload multiple slides at once to process them sequentially
-- Use "Settings CSV Upload" for batch configuration with a CSV file
+**Several Slides:**
+- Upload several slides at once; a per-slide settings table appears (see "Per-Slide Settings and Samples" below)
+- Or upload a settings CSV to fill that table
 
 ---
 
@@ -247,7 +268,19 @@ def launch_gradio(server_name, server_port, share):
 - **Sex**: Male/Female - required when Cancer Subtype is "Unknown" (used by Aeon)
 - **Site Type**: Primary vs Metastatic - Affects biomarker interpretation
 - **Tissue Site**: 60+ anatomical sites supported (see dropdown)
-- **Cancer Subtype**: Use "Unknown" for automatic inference via Aeon model
+- **Cancer Subtype**: Use "Unknown" for automatic inference via Aeon model. The list shows the subtypes that have biomarker (Paladin) models; Aeon can also predict subtypes without them, and then no biomarkers are predicted
+
+---
+
+## Per-Slide Settings and Samples
+
+With more than one slide, a **per-slide settings** table appears under the dropdowns:
+- Changing a dropdown sets that column for every slide; edit a cell to change one slide
+- **Sample ID**: slides that share a Sample ID are **combined into one sample** (their tiles are pooled) and get one set of predictions, e.g. several blocks or levels from the same tumor
+- Each slide starts with its own Sample ID (its file name without the extension; `_2`, `_3` added when names repeat), so nothing is combined unless you give slides the same ID; a blank Sample ID also means "its own sample"
+- A combined sample uses the first slide's Sex, Site Type, Tissue Site and Cancer Subtype; you are warned if its slides disagree
+- Results are labelled by Sample ID (the **Slide** column of the Paladin table, the column headers of the Aeon table), and **My Results** lists a combined sample once, as e.g. `P1 (2 slides)`
+- A slide with no detectable tissue is left out of its sample, with a warning
 
 ---
 
@@ -280,8 +313,8 @@ Standardized cancer classification system (e.g., LUAD = Lung Adenocarcinoma, BRC
 
 **Expected Processing Time:**
 - Single slide: 5-15 minutes (depending on slide size)
-- Multiple slides: Processed sequentially
-- Results appear progressively as each slide completes
+- Multiple slides: Processed one sample at a time
+- Tissue masks appear as each sample finishes; the result tables appear when the whole run is done
 
 **Hardware:**
 - Running on GPU-accelerated infrastructure
@@ -299,7 +332,7 @@ Standardized cancer classification system (e.g., LUAD = Lung Adenocarcinoma, BRC
 
 ## CSV Batch Upload Format
 
-A settings CSV lets you specify per-slide metadata for batch processing. Upload the CSV alongside your slide files.
+A settings CSV fills the per-slide settings table. Upload your slides first, then the CSV.
 
 **Columns:**
 
@@ -307,25 +340,27 @@ A settings CSV lets you specify per-slide metadata for batch processing. Upload 
 |--------|----------|--------------|---------|
 | `Slide` | ✅ Yes | Filename matching an uploaded slide (e.g., `slide1.svs`) | — |
 | `Site Type` | ✅ Yes | `Primary`, `Metastatic` | `Primary` if invalid |
-| `Sex` | ✅ Yes | `Male`, `Female` | Must be provided; empty = prompted at analysis |
+| `Sex` | When subtype is `Unknown` | `Male`, `Female` | blank |
 | `Tissue Site` | No | Any valid anatomical site (see dropdown), or `Unknown` | `Unknown` |
 | `Cancer Subtype` | No | OncoTree code (e.g., `LUAD`) or display name, or `Unknown` | `Unknown` (auto-inferred by Aeon) |
 | `Segmentation Config` | No | `Biopsy`, `Resection`, `TCGA` | `Biopsy` |
+| `Sample ID` | No | Any text; rows with the same Sample ID are combined into one sample | the file name without extension (its own sample) |
 
 **Example:**
 ```
-Slide,Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config
-slide1.svs,Primary,Female,Breast,Unknown,Resection
-slide2.tif,Metastatic,Male,Lung,LUAD,Biopsy
-slide3.svs,Primary,Female,Unknown,Unknown,Biopsy
+Slide,Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config,Sample ID
+slide1.svs,Primary,Female,Breast,Unknown,Resection,P1
+slide2.svs,Primary,Female,Breast,Unknown,Resection,P1
+slide3.tif,Metastatic,Male,Lung,LUAD,Biopsy,P2
 ```
+(`slide1` and `slide2` are analyzed together as sample `P1`.)
 
 **Notes:**
 - The CSV file itself can have any name (e.g., `my_batch.csv`, `settings.csv`)
 - `Slide` values must exactly match the filenames of slides uploaded in the same session
 - Omitting `Cancer Subtype` (or using `Unknown`) lets the Aeon model infer the subtype automatically
 - Omitting optional columns entirely is allowed — defaults are applied automatically
-- Rows with invalid `Site Type` or `Segmentation Config` values fall back to their defaults with a warning
+- Invalid values are corrected with a warning that names them: `Site Type` and `Segmentation Config` fall back to their defaults, `Tissue Site` and `Cancer Subtype` become `Unknown`, and an unrecognised `Sex` is left blank
 
 ---
 
@@ -574,6 +609,17 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                         visible=False,
                         interactive=True,
                         static_columns="Slide",
+                        # Slide, Site Type, Sex, Tissue Site, Cancer Subtype,
+                        # Segmentation Config, Sample ID
+                        column_widths=[
+                            "16%",
+                            "15%",
+                            "11%",
+                            "12%",
+                            "14%",
+                            "18%",
+                            "14%",
+                        ],
                         elem_id="settings-table",
                     )
 
@@ -1049,9 +1095,25 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_id="tcga_fetch",
         )
         fetch_button.click(**fetch_event_kwargs)
+
         # Clicking an example fetches it right away: a separate Fetch click was
         # easy to forget, leaving the previous slide to be analyzed.
-        tcga_examples.load_input_event.then(**fetch_event_kwargs)
+        def fetch_tcga_example(example, seg_config, progress=gr.Progress()):
+            _, (tcga_id,) = example
+            return fetch_tcga_slide(tcga_id, seg_config, progress)
+
+        # The fetch reads the clicked example, not the ID box, and runs for the
+        # last click: chained to the box with the default trigger_mode, a click
+        # during a running fetch was dropped, and that fetch then wrote its own
+        # ID back into the box.
+        tcga_examples.dataset.click(
+            **{
+                **fetch_event_kwargs,
+                "fn": fetch_tcga_example,
+                "inputs": [tcga_examples.dataset, seg_config_dropdown],
+            },
+            trigger_mode="always_last",
+        )
 
         # Hidden textbox that carries the localStorage session ID into
         # every Gradio event handler that needs the visitor's identity.
@@ -1591,15 +1653,43 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 
         # User storage tabs - initially hidden on HF Spaces, visible locally
         with gr.Tabs(visible=not IS_HF_SPACES) as user_storage_tabs:
-            with gr.Tab("My Files"):
+            with gr.Tab("My Files") as my_files_tab:
                 from mosaic.ui.user_tabs import create_my_files_tab
 
                 my_files_components = create_my_files_tab(session_id_input)
 
-            with gr.Tab("My Results"):
+            with gr.Tab("My Results") as my_results_tab:
                 from mosaic.ui.user_tabs import create_my_results_tab
 
                 my_results_components = create_my_results_tab(session_id_input)
+
+        # Load a tab's contents whenever it is opened: they showed "Loading..."
+        # (locally) or went stale after an upload or analysis until Refresh.
+        files_load_kwargs = {
+            "fn": my_files_components["load_files"],
+            "inputs": [session_id_input],
+            "outputs": [
+                my_files_components["storage_usage"],
+                my_files_components["files_table"],
+                my_files_components["file_action_status"],
+                my_files_components["slide_download_file"],
+            ],
+        }
+        results_load_kwargs = {
+            "fn": my_results_components["load_results"],
+            "inputs": [session_id_input],
+            "outputs": [
+                my_results_components["results_table"],
+                my_results_components["result_action_status"],
+                my_results_components["result_download_file"],
+            ],
+        }
+        my_files_tab.select(**files_load_kwargs)
+        my_results_tab.select(**results_load_kwargs)
+        if not IS_HF_SPACES:
+            # On HF Spaces on_page_load (below) fills both tabs after sign-in.
+            demo.load(**files_load_kwargs)
+            demo.load(**results_load_kwargs)
 
         # On HF Spaces: demo.load(js=...) reads the session ID from
         # localStorage AND sets a "JS ran" flag.  Gradio re-fires

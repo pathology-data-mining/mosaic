@@ -93,6 +93,16 @@ class Fakes:
         self.storage.mkdir()
         self.fetches = []
         self.aggregated = []
+        self._fetch_hold = threading.Event()
+
+    @contextmanager
+    def hold_fetches(self):
+        """Keep GDC fetches downloading until the block exits."""
+        self._fetch_hold.set()
+        try:
+            yield
+        finally:
+            self._fetch_hold.clear()
 
     def slide(self, name: str, content: bytes = b"fake slide") -> str:
         """A local slide file to upload."""
@@ -117,6 +127,9 @@ class Fakes:
         barcode = self._barcode(tcga_id)
         file_uuid = TCGA_UUIDS[barcode]
         self.fetches.append(barcode)
+        deadline = time.monotonic() + 60
+        while self._fetch_hold.is_set() and time.monotonic() < deadline:
+            time.sleep(0.05)
         path = self.tcga_dir / file_uuid / f"{barcode}.{file_uuid}.svs"
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(b"fake tcga slide")

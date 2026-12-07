@@ -90,3 +90,23 @@ def test_unknown_and_malformed_ids_explain_the_problem(ui):
     ui.button("Fetch Slide").click()
     ui.wait_toast("Please enter a TCGA slide ID")
     assert ui.fakes.fetches == []
+
+
+def test_the_last_example_clicked_wins_while_a_fetch_is_running(ui):
+    """A second example clicked during a fetch used to be silently dropped,
+    leaving the first slide fetched and analyzed."""
+    ui.tcga_mode()
+    with ui.fakes.hold_fetches():
+        ui.page.get_by_role("button", name=LUAD).first.click()
+        ui.settle(1_000)  # the first fetch is now running
+        assert ui.fakes.fetches == [LUAD]
+        ui.page.get_by_role("button", name=BLCA).first.click()
+        ui.settle(1_000)
+    ui.wait_fetched(BLCA)
+    ui.settle(1_500)
+
+    assert ui.fakes.fetches[-1] == BLCA
+    assert ui.id_box().input_value() == BLCA
+    assert ui.settings()["Cancer Subtype"] == "Bladder Urothelial Carcinoma (BLCA)"
+    ui.analyze()
+    assert all(r[0].startswith(BLCA) for r in ui.paladin_rows())
