@@ -6,7 +6,6 @@ of reloading for each slide.
 """
 
 import gc
-import pickle
 from pathlib import Path
 from typing import Dict, Optional
 import torch
@@ -14,6 +13,7 @@ from loguru import logger
 
 from mosaic.data_directory import get_data_directory
 from mosaic.hardware import IS_T4_GPU, GPU_NAME
+from mosaic.model_loading import load_marker_classifier, load_pickled_model
 from mosaic.model_versions import (
     MODEL_REPO,
     MODEL_REPO_REVISION,
@@ -131,9 +131,7 @@ def load_all_models(
         FileNotFoundError: If model files are not found in data/ directory
         RuntimeError: If CUDA is requested but not available
     """
-    logger.info("=" * 80)
-    logger.info("BATCH PROCESSING: Loading models (this happens ONCE per batch)")
-    logger.info("=" * 80)
+    logger.info("Loading models (once; reused for every slide in this run)")
 
     # Use centralized GPU detection
     device = torch.device("cpu")
@@ -208,8 +206,7 @@ def load_all_models(
             f"Marker classifier not found at {marker_classifier_path}"
         )
 
-    with open(marker_classifier_path, "rb") as f:
-        marker_classifier = pickle.load(f)  # nosec
+    marker_classifier = load_marker_classifier(marker_classifier_path)
     logger.info("✓ Marker Classifier loaded")
 
     if use_gpu and torch.cuda.is_available():
@@ -222,8 +219,7 @@ def load_all_models(
     if not aeon_path.exists():
         raise FileNotFoundError(f"Aeon model not found at {aeon_path}")
 
-    with open(aeon_path, "rb") as f:
-        aeon_model = pickle.load(f)  # nosec
+    aeon_model = load_pickled_model(aeon_path)
     aeon_model.to(device)
     aeon_model.eval()
     logger.info("✓ Aeon model loaded")
@@ -236,12 +232,9 @@ def load_all_models(
     logger.info("-" * 80)
     if use_gpu and torch.cuda.is_available():
         mem_allocated = torch.cuda.memory_allocated() / (1024**3)
-        logger.info(f"✓ All core models loaded to GPU")
-        logger.info(f"  Total GPU memory used: {mem_allocated:.2f} GB")
-        logger.info(f"  These models will be REUSED for all slides in this batch")
+        logger.info(f"✓ All core models loaded to GPU ({mem_allocated:.2f} GB)")
     else:
         logger.info("✓ All core models loaded to CPU")
-        logger.info("  These models will be REUSED for all slides in this batch")
     logger.info("-" * 80)
 
     # Create ModelCache
@@ -333,8 +326,7 @@ def load_paladin_model_for_inference(
             f"  → Loading Paladin model: {model_path.name} (will cache for reuse)"
         )
 
-    with open(model_path, "rb") as f:
-        model = pickle.load(f)  # nosec
+    model = load_pickled_model(model_path)
 
     model.to(cache.device)
     model.eval()

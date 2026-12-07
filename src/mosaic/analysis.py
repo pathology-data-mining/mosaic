@@ -1054,7 +1054,8 @@ def analyze_slide(
         tissue_site: Tissue site name
         cancer_subtype: Cancer subtype (OncoTree code or "Unknown" for inference)
         cancer_subtype_name_map: Dictionary mapping cancer subtype names to codes
-        ihc_subtype: IHC subtype for breast cancer (optional)
+        ihc_subtype: IHC subtype for breast cancer; accepted but currently
+            unused by any model (a warning is logged when given)
         num_workers: Number of worker processes for feature extraction
         progress: Gradio progress tracker for UI updates
         request: Gradio request object (for HF Spaces authentication)
@@ -1076,6 +1077,11 @@ def analyze_slide(
     """
     if slide_path is None:
         raise gr.Error("Please upload a slide.")
+    if ihc_subtype:
+        logger.warning(
+            f"IHC subtype {ihc_subtype!r} was given, but it currently has no "
+            "effect: no Aeon or Paladin model uses it."
+        )
 
     # Extract user info for telemetry (HF Spaces only)
     user_info = extract_user_info(request, IS_HF_SPACES, profile, session_id)

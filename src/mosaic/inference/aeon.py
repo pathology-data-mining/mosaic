@@ -5,7 +5,6 @@ for predicting cancer subtypes from H&E whole slide image features.
 """
 
 import json
-import pickle  # nosec
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
@@ -23,6 +22,8 @@ from mosaic.inference.data import (
 )
 
 from loguru import logger
+
+from mosaic.model_loading import load_pickled_model
 from mosaic.data_directory import get_data_directory
 
 # Cancer types excluded from prediction (too broad or ambiguous)
@@ -183,8 +184,7 @@ def run(
         "cuda" if not use_cpu and torch.cuda.is_available() else "cpu"
     )
 
-    with open(model_path, "rb") as f:
-        model = pickle.load(f)  # nosec
+    model = load_pickled_model(model_path)
     model.to(device)
 
     return run_with_model(

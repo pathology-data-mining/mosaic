@@ -6,7 +6,6 @@ on the predicted or known cancer subtype.
 """
 
 import csv
-import pickle  # nosec
 import sys
 from argparse import ArgumentParser
 from collections import defaultdict
@@ -18,6 +17,8 @@ import pandas as pd
 import numpy as np
 import torch
 from loguru import logger
+
+from mosaic.model_loading import load_pickled_model
 from torch.utils.data import DataLoader
 
 from mosaic.inference.data import (
@@ -214,8 +215,7 @@ def run_model(device, dataset, model_path: str, num_workers, batch_size) -> floa
     """
 
     logger.debug(f"[loading model {model_path}]")
-    with Path(model_path).open("rb") as f:
-        model = pickle.load(f)  # nosec
+    model = load_pickled_model(model_path)
     model.to(device)
 
     return run_model_with_preloaded(device, dataset, model, num_workers, batch_size)
