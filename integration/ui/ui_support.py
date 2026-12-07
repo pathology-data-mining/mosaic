@@ -93,6 +93,29 @@ class Fakes:
         self.storage.mkdir()
         self.fetches = []
         self.aggregated = []
+        self._held = set()  # barcodes (or "*") whose fetch is held
+
+    @contextmanager
+    def hold_fetches(self, *barcodes):
+        """Keep the given slides' GDC fetches (all, if none given) downloading
+        until released or the block exits. Yields ``release(barcode)``."""
+        held = set(barcodes) or {"*"}
+        self._held |= held
+
+        def release(barcode):
+            self._held.discard(barcode)
+
+        try:
+            yield release
+        finally:
+            self._held -= held
+
+    def wait_for_fetch(self, barcode, timeout=20):
+        """Wait until a fetch of ``barcode`` has started."""
+        deadline = time.monotonic() + timeout
+        while barcode not in self.fetches:
+            assert time.monotonic() < deadline, f"no fetch of {barcode} started"
+            time.sleep(0.05)
 
     def slide(self, name: str, content: bytes = b"fake slide") -> str:
         """A local slide file to upload."""
@@ -117,6 +140,11 @@ class Fakes:
         barcode = self._barcode(tcga_id)
         file_uuid = TCGA_UUIDS[barcode]
         self.fetches.append(barcode)
+        deadline = time.monotonic() + 60
+        while (
+            "*" in self._held or barcode in self._held
+        ) and time.monotonic() < deadline:
+            time.sleep(0.05)
         path = self.tcga_dir / file_uuid / f"{barcode}.{file_uuid}.svs"
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(b"fake tcga slide")
@@ -181,19 +209,27 @@ class UI:
         self.url = url
         self.fakes = fakes
 
-    def open(self):
-        # A cold first load on a busy machine can be slow; allow it time and
-        # one reload rather than failing the test in setup.
-        for attempt in range(2):
+    def open(self, errors=None):
+        """Open the app. A cold load on a busy machine can be slow, and the
+        browser occasionally fails to fetch one of Gradio's lazily loaded
+        component scripts ("Failed to fetch dynamically imported module");
+        both are load problems, not app bugs, so the page is reloaded (up to
+        twice) instead of failing the test. Errors after a clean load count."""
+        errors = errors if errors is not None else []
+        for attempt in range(3):
+            errors.clear()
             self.page.goto(self.url)
             try:
                 self.button("Analyze").wait_for(state="visible", timeout=60_000)
-                break
             except Exception:  # pylint: disable=broad-except
-                if attempt:
+                if attempt == 2:
                     raise
-        # Let the load events (session id, examples) settle.
-        self.page.wait_for_timeout(1_000)
+                continue
+            # Let the load events (session id, examples) settle.
+            self.page.wait_for_timeout(1_000)
+            if not any("dynamically imported module" in e for e in errors):
+                return
+        raise AssertionError(f"The app did not load cleanly: {errors}")
 
     # ---- locators ----------------------------------------------------------
     def button(self, name):
