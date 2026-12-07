@@ -245,15 +245,10 @@ def run_single_slide(
     output_dir = Path(args.output_dir)
     slide_name = Path(args.slide_path).stem
     output_dir.mkdir(parents=True, exist_ok=True)
-    _warn_overwrites(
-        output_dir,
-        [
-            "run_metadata.json",
-            f"{slide_name}_mask.png",
-            f"{slide_name}_aeon_results.csv",
-            f"{slide_name}_paladin_results.csv",
-        ],
-    )
+    expected = ["run_metadata.json", f"{slide_name}_mask.png"]
+    if _aeon_ran(row["Cancer Subtype"]):
+        expected.append(f"{slide_name}_aeon_results.csv")
+    _warn_overwrites(output_dir, expected + [f"{slide_name}_paladin_results.csv"])
     _write_run_metadata(output_dir, args, _run_inputs(args))
 
     slide_mask, aeon_results, paladin_results = analyze_slide(
@@ -386,7 +381,8 @@ def run_batch(
     expected += ["combined_paladin_results.csv"]
     for sid, slide_list in groups.items():
         expected += [f"{_safe_name(sid)}_paladin_results.csv"]
-        expected += [f"{_safe_name(sid)}_aeon_results.csv"]
+        if _aeon_ran(slide_list[0][2]["Cancer Subtype"]):
+            expected += [f"{_safe_name(sid)}_aeon_results.csv"]
         expected += [_mask_name(idx, slide) for idx, slide, _ in slide_list]
     _warn_overwrites(output_dir, expected)
     _write_run_metadata(output_dir, args, _run_inputs(args))
@@ -414,7 +410,8 @@ def run_batch(
                     )
             except Exception as e:  # pylint: disable=broad-except
                 reason = str(e).splitlines()[0] if str(e) else type(e).__name__
-                logger.opt(exception=e).debug(f"[{sample_id}] traceback")
+                if getattr(args, "debug", False):
+                    logger.opt(exception=e).error(f"[{sample_id}] failed")
                 logger.error(f"[{sample_id}] failed: {reason}")
                 failures.append((sample_id, reason))
                 continue

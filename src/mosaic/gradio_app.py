@@ -71,8 +71,14 @@ def _quick_checks(parser: ArgumentParser, args) -> None:
         problem = validation.slide_problem(args.slide_path, read=False)
         if problem:
             _input_error(parser, problem)
-    elif not Path(args.slide_csv).is_file():
-        _input_error(parser, f"settings CSV {args.slide_csv} not found")
+    else:
+        # The CSV's structure only: its rows' paths and values are checked
+        # together (once the subtype list is loaded), so every bad row is
+        # reported in one message.
+        try:
+            validation.read_settings_csv(args.slide_csv)
+        except CliInputError as e:
+            _input_error(parser, str(e))
 
 
 def _local_subtype_maps():

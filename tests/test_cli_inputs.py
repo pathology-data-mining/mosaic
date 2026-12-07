@@ -312,8 +312,10 @@ def test_single_slide_outputs(tmp_path, capsys, log_messages):
     )
 
 
-def test_no_aeon_file_when_the_subtype_was_given(tmp_path, capsys):
+def test_no_aeon_file_when_the_subtype_was_given(tmp_path, capsys, log_messages):
     out = tmp_path / "o"
+    out.mkdir()
+    (out / "a_aeon_results.csv").write_text("real predictions from an earlier run")
     with patch(
         "mosaic.cli.runners.analyze_slide", return_value=_results(subtype_given=True)
     ):
@@ -329,7 +331,10 @@ def test_no_aeon_file_when_the_subtype_was_given(tmp_path, capsys):
             capsys,
         )
     assert code is None
-    assert not (out / "a_aeon_results.csv").exists()
+    # an earlier run's real Aeon predictions are left alone, and not
+    # reported as overwritten
+    assert (out / "a_aeon_results.csv").read_text().startswith("real predictions")
+    assert not any("a_aeon_results.csv" in m for m in log_messages)
     assert (out / "a_paladin_results.csv").exists()
 
 
@@ -460,6 +465,8 @@ def test_failed_sample_does_not_lose_the_batch(tmp_path, capsys, log_messages):
         "2/3 samples succeeded" in m and "B (CUDA error: out of memory)" in m
         for m in log_messages
     )
+    # one line per failure; the traceback only with --debug
+    assert not log_messages.mock.opt.called
 
 
 def test_grouped_sample_is_written_under_its_sample_id(tmp_path, capsys):
