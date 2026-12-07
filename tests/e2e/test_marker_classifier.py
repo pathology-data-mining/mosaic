@@ -2,7 +2,9 @@
 
 The classifier was pickled with scikit-learn 1.2.2 and runs under 1.7.2
 (Python 3.10, the Docker image) and 1.8.0 (Python 3.11); its predictions were
-identical under all three. Skipped when the model has not been downloaded.
+identical under all three. Runs with the golden-value suite
+(`pytest tests/e2e --e2e`, needs the downloaded model), so run it after any
+scikit-learn upgrade.
 """
 
 import numpy as np

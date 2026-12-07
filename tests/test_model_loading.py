@@ -58,3 +58,28 @@ def test_storage_loader_is_restored_after_a_failed_load(tmp_path, monkeypatch):
     except Exception:  # pylint: disable=broad-except
         pass
     assert torch.storage._load_from_bytes is original
+
+
+def test_a_gpu_saved_pickle_loads_without_cuda(tmp_path, monkeypatch):
+    """A pickle whose tensors were saved on a GPU, as some model files were."""
+    import torch.serialization
+
+    model = torch.nn.Linear(3, 2)
+    # Record the storages as living on cuda:0, as pickling on a GPU does.
+    monkeypatch.setattr(torch.serialization, "location_tag", lambda storage: "cuda:0")
+    data = pickle.dumps(model)
+    monkeypatch.undo()
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    try:
+        pickle.loads(data)
+    except RuntimeError as exc:
+        assert "CUDA" in str(exc)
+    else:
+        raise AssertionError("expected the plain unpickle to fail without CUDA")
+
+    path = tmp_path / "gpu_model.pkl"
+    path.write_bytes(data)
+    loaded = model_loading.load_pickled_model(path)
+    assert all(p.device.type == "cpu" for p in loaded.parameters())
+    assert torch.equal(loaded.weight, model.weight)
