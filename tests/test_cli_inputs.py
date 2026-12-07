@@ -1,0 +1,508 @@
+"""CLI input checks, batch resilience and output files.
+
+Inputs are checked before any model is downloaded or loaded, every problem is
+reported at once as ``mosaic: error: ...`` (exit code 2), a batch keeps going
+after a failed sample, and the output CSVs say what each column is.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+import pytest
+from PIL import Image
+
+MAPS = (
+    {"Unknown": "UNK", "Lung Adenocarcinoma (LUAD)": "LUAD"},
+    {"UNK": "Unknown", "LUAD": "Lung Adenocarcinoma (LUAD)"},
+    ["LUAD"],
+)
+TISSUE_SITES = ["Unknown", "Liver", "Lung", "Ovary"]
+HEADER = (
+    "Slide,Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config,Sample ID\n"
+)
+
+
+@pytest.fixture(autouse=True)
+def _stubs(monkeypatch):
+    """No downloads, no models, a fixed tissue-site list."""
+    import mosaic.cli.runners as runners
+
+    monkeypatch.setattr(runners, "get_tissue_sites", lambda: TISSUE_SITES)
+    monkeypatch.setattr(runners, "get_oncotree_code_name", lambda code: code)
+    with (
+        patch("mosaic.gradio_app.download_metadata", return_value=MAPS) as metadata,
+        patch("mosaic.gradio_app.download_models") as models,
+        patch("mosaic.cli.runners.load_all_models") as load_models,
+    ):
+        yield {"metadata": metadata, "models": models, "load_models": load_models}
+
+
+@pytest.fixture
+def log_messages():
+    """Messages the CLI runners log (loguru is mocked in unit tests)."""
+
+    class Messages:
+        def __init__(self, mock):
+            self.mock = mock
+
+        def __iter__(self):
+            return iter(str(c.args[0]) for c in self.mock.method_calls if c.args)
+
+    with patch("mosaic.cli.runners.logger") as mock:
+        yield Messages(mock)
+
+
+def _slide(directory: Path, name: str) -> str:
+    path = directory / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"slide")
+    return str(path)
+
+
+def _run(argv, capsys):
+    """Run ``mosaic argv``; return (exit code or None, stderr)."""
+    from mosaic.gradio_app import main
+
+    with patch("sys.argv", ["mosaic", *argv]):
+        try:
+            main()
+            code = None
+        except SystemExit as e:
+            code = e.code
+    return code, capsys.readouterr().err
+
+
+def _results(code="LUAD", subtype_given=False):
+    aeon = pd.DataFrame(
+        {"Confidence": [1.0] if subtype_given else [0.8, 0.2]},
+        index=pd.Index(
+            [code] if subtype_given else [code, "UNK"], name="Cancer Subtype"
+        ),
+    )
+    paladin = pd.DataFrame(
+        {
+            "Cancer Subtype": [code, code],
+            "Biomarker": ["EGFR", "KRAS"],
+            "Prob. Present": [0.9, 0.1],
+            "Weights": ["Pan-cancer (ATS)"] * 2,
+        }
+    )
+    return Image.new("RGB", (8, 8)), aeon, paladin
+
+
+# ---------------------------------------------------------------------------
+# Arguments and help
+# ---------------------------------------------------------------------------
+
+
+def test_slide_path_and_slide_csv_are_mutually_exclusive(capsys):
+    code, err = _run(["--slide-path", "a.svs", "--slide-csv", "b.csv"], capsys)
+    assert code == 2
+    assert "not allowed with argument" in err
+
+
+def test_negative_workers_rejected(capsys):
+    code, err = _run(["--num-workers", "-1"], capsys)
+    assert code == 2 and "must be 0 or more" in err
+
+
+def test_help_shows_defaults_examples_and_the_sex_rule():
+    from mosaic.cli.args import build_parser
+
+    text = " ".join(build_parser().format_help().split())
+    assert "default: Primary" in text and "default: ats" in text
+    assert "required when the cancer subtype is Unknown" in text
+    assert "examples:" in text and "--slide-csv settings.csv" in text
+    assert "no effect" in text  # --ihc-subtype
+    assert "default: None" not in text
+
+
+def test_version_names_the_commit(capsys):
+    from mosaic.cli.args import build_parser
+
+    with patch("mosaic.build_info.get_build_sha", return_value="0123456789abcdef"):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["--version"])
+    assert capsys.readouterr().out.strip() == "mosaic 0.1.0 (0123456789ab)"
+
+
+def test_cli_entry_point_does_not_import_torch_until_needed():
+    """--help and input errors must not wait ~20 s for torch and Gradio."""
+    code = (
+        "import sys, mosaic.gradio_app; "
+        "print(any(m in sys.modules for m in ('torch', 'gradio')))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == "False"
+
+
+# ---------------------------------------------------------------------------
+# Single slide
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.real_slide_check
+@pytest.mark.parametrize(
+    "make, message",
+    [
+        (lambda d: str(d / "missing.svs"), "file not found"),
+        (lambda d: str(d), "not a file"),
+        (lambda d: _slide(d, "notes.txt"), "unsupported file type '.txt'"),
+    ],
+)
+def test_bad_slide_path_fails_before_any_download(
+    tmp_path, capsys, _stubs, make, message
+):
+    code, err = _run(
+        [
+            "--slide-path",
+            make(tmp_path),
+            "--sex",
+            "Male",
+            "--output-dir",
+            str(tmp_path / "o"),
+        ],
+        capsys,
+    )
+    assert code == 2 and message in err and "Traceback" not in err
+    _stubs["metadata"].assert_not_called()
+    _stubs["models"].assert_not_called()
+
+
+@pytest.mark.real_slide_check
+def test_unreadable_slide_fails_before_models(tmp_path, capsys, _stubs):
+    slide = _slide(tmp_path, "fake.svs")
+    with patch(
+        "mosaic.slide_validation.slide_read_error",
+        return_value="fake.svs is not a readable whole-slide image (Not a TIFF)",
+    ):
+        code, err = _run(
+            [
+                "--slide-path",
+                slide,
+                "--sex",
+                "Male",
+                "--output-dir",
+                str(tmp_path / "o"),
+            ],
+            capsys,
+        )
+    assert code == 2 and "not a readable whole-slide image" in err
+    _stubs["models"].assert_not_called()
+    assert not (tmp_path / "o" / "run_metadata.json").exists()
+
+
+def test_missing_output_dir_is_a_usage_error(tmp_path, capsys, _stubs):
+    code, err = _run(["--slide-path", _slide(tmp_path, "a.svs")], capsys)
+    assert code == 2 and "--output-dir is required" in err
+    _stubs["metadata"].assert_not_called()
+
+
+def test_output_dir_that_is_a_file_fails_before_analysis(tmp_path, capsys):
+    target = tmp_path / "out.txt"
+    target.write_text("x")
+    code, err = _run(
+        [
+            "--slide-path",
+            _slide(tmp_path, "a.svs"),
+            "--sex",
+            "Male",
+            "--output-dir",
+            str(target),
+        ],
+        capsys,
+    )
+    assert code == 2 and "is not a directory" in err
+
+
+@pytest.mark.parametrize(
+    "given", ["luad", "LUAD", "Lung Adenocarcinoma", "lung adenocarcinoma (luad)"]
+)
+def test_cancer_subtype_matches_codes_and_names_in_any_case(tmp_path, capsys, given):
+    with patch(
+        "mosaic.cli.runners.analyze_slide", return_value=_results(subtype_given=True)
+    ) as analyze:
+        code, err = _run(
+            [
+                "--slide-path",
+                _slide(tmp_path, "a.svs"),
+                "--cancer-subtype",
+                given,
+                "--tissue-site",
+                "lung",
+                "--output-dir",
+                str(tmp_path / "o"),
+            ],
+            capsys,
+        )
+    assert code is None, err
+    args = analyze.call_args.args
+    assert args[5] == "Lung Adenocarcinoma (LUAD)"  # no --sex needed: subtype given
+    assert args[4] == "Lung"
+
+
+def test_misspelt_subtype_is_an_error_not_silently_unknown(tmp_path, capsys, _stubs):
+    code, err = _run(
+        [
+            "--slide-path",
+            _slide(tmp_path, "a.svs"),
+            "--cancer-subtype",
+            "LAUD",
+            "--output-dir",
+            str(tmp_path / "o"),
+        ],
+        capsys,
+    )
+    assert code == 2
+    assert "unknown cancer subtype 'LAUD'" in err and "LUAD" in err
+    _stubs["models"].assert_not_called()
+
+
+def test_unknown_tissue_site_is_an_error(tmp_path, capsys):
+    code, err = _run(
+        [
+            "--slide-path",
+            _slide(tmp_path, "a.svs"),
+            "--sex",
+            "Male",
+            "--tissue-site",
+            "Lugn",
+            "--output-dir",
+            str(tmp_path / "o"),
+        ],
+        capsys,
+    )
+    assert code == 2 and "unknown tissue site 'Lugn'" in err
+
+
+def test_single_slide_outputs(tmp_path, capsys, log_messages):
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "a_mask.png").write_bytes(b"old")
+    with patch("mosaic.cli.runners.analyze_slide", return_value=_results()):
+        code, err = _run(
+            [
+                "--slide-path",
+                _slide(tmp_path, "a.svs"),
+                "--sex",
+                "Female",
+                "--output-dir",
+                str(out),
+            ],
+            capsys,
+        )
+    assert code is None, err
+    paladin = pd.read_csv(out / "a_paladin_results.csv")
+    assert list(paladin.columns[:2]) == ["Slide", "Cancer Subtype"]
+    assert set(paladin["Slide"]) == {"a"}
+    aeon = pd.read_csv(out / "a_aeon_results.csv")
+    assert list(aeon.columns) == ["Cancer Subtype", "Confidence"]
+    assert (
+        json.loads((out / "run_metadata.json").read_text())["inputs"]["sex"] == "Female"
+    )
+    assert any(
+        "Overwriting 1 existing file(s)" in m and "a_mask.png" in m
+        for m in log_messages
+    )
+
+
+def test_no_aeon_file_when_the_subtype_was_given(tmp_path, capsys):
+    out = tmp_path / "o"
+    with patch(
+        "mosaic.cli.runners.analyze_slide", return_value=_results(subtype_given=True)
+    ):
+        code, _ = _run(
+            [
+                "--slide-path",
+                _slide(tmp_path, "a.svs"),
+                "--cancer-subtype",
+                "LUAD",
+                "--output-dir",
+                str(out),
+            ],
+            capsys,
+        )
+    assert code is None
+    assert not (out / "a_aeon_results.csv").exists()
+    assert (out / "a_paladin_results.csv").exists()
+
+
+# ---------------------------------------------------------------------------
+# Batch
+# ---------------------------------------------------------------------------
+
+
+def _csv(directory: Path, rows: list[str], name="settings.csv") -> str:
+    path = directory / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(HEADER + "".join(r + "\n" for r in rows))
+    return str(path)
+
+
+@pytest.mark.real_slide_check
+def test_every_bad_row_is_reported_before_models_load(
+    tmp_path, capsys, _stubs, monkeypatch
+):
+    # paths are checked for real; the slide reader itself is stubbed
+    monkeypatch.setattr("mosaic.slide_validation.slide_read_error", lambda p: None)
+    _slide(tmp_path, "good.svs")
+    csv_path = _csv(
+        tmp_path,
+        [
+            "good.svs,Primary,Female,Lung,Unknown,Biopsy,",
+            "missing.svs,Primary,Female,Lung,Unknown,Biopsy,",
+            "good.svs,Primary,,Lung,LAUD,Biopsy,",
+            "good.svs,Primary,Female,Nowhere,Unknown,Biopsy,",
+        ],
+    )
+    code, err = _run(
+        ["--slide-csv", csv_path, "--output-dir", str(tmp_path / "o")], capsys
+    )
+    assert code == 2 and "Traceback" not in err
+    assert "3 problems with the settings CSV" in err
+    assert "LAUD" in err and "Nowhere" in err
+    _stubs["models"].assert_not_called()
+    _stubs["load_models"].assert_not_called()
+    assert not (tmp_path / "o" / "run_metadata.json").exists()
+
+    # once the values are fixed, the missing file is reported
+    csv_path = _csv(
+        tmp_path,
+        [
+            "good.svs,Primary,Female,Lung,Unknown,Biopsy,",
+            "missing.svs,Primary,Female,Lung,Unknown,Biopsy,",
+        ],
+    )
+    code, err = _run(
+        ["--slide-csv", csv_path, "--output-dir", str(tmp_path / "o")], capsys
+    )
+    assert code == 2 and "missing.svs: file not found" in err
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        ("", "is empty"),
+        (HEADER, "has no slide rows"),
+        ("Slide\na.svs\n", "Missing required column"),
+    ],
+)
+def test_unusable_csv_is_reported_before_models_load(
+    tmp_path, capsys, _stubs, content, message
+):
+    path = tmp_path / "s.csv"
+    path.write_text(content)
+    code, err = _run(
+        ["--slide-csv", str(path), "--output-dir", str(tmp_path / "o")], capsys
+    )
+    assert code == 2 and message in err
+    _stubs["load_models"].assert_not_called()
+
+
+@pytest.mark.real_slide_check
+def test_relative_slide_paths_resolve_against_the_csv_folder(tmp_path, monkeypatch):
+    from mosaic.cli.validation import resolve_csv_slide_path
+
+    csv_dir = tmp_path / "project"
+    _slide(csv_dir, "slides/a.svs")
+    csv_path = csv_dir / "settings.csv"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert resolve_csv_slide_path("slides/a.svs", csv_path) == csv_dir / "slides/a.svs"
+    # older CSVs written for the current directory still work
+    _slide(elsewhere, "b.svs")
+    assert resolve_csv_slide_path("b.svs", csv_path) == elsewhere / "b.svs"
+    # absolute paths are used as given
+    assert resolve_csv_slide_path("/x/c.svs", csv_path) == Path("/x/c.svs")
+
+
+def test_failed_sample_does_not_lose_the_batch(tmp_path, capsys, log_messages):
+    out = tmp_path / "o"
+    for name in ("a.svs", "b.svs", "c.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "a.svs,Primary,Female,Lung,Unknown,Biopsy,A",
+            "b.svs,Primary,Female,Lung,Unknown,Biopsy,B",
+            "c.svs,Primary,Female,Lung,LUAD,Biopsy,C",
+        ],
+    )
+    written_before_b = []
+
+    def analyze(slide_path, **kwargs):
+        name = Path(slide_path).name
+        if name == "b.svs":
+            written_before_b.append((out / "A_paladin_results.csv").exists())
+            raise RuntimeError("CUDA error: out of memory\nmore detail")
+        return _results(subtype_given=name == "c.svs")
+
+    with patch("mosaic.cli.runners.analyze_slide", side_effect=analyze):
+        code, err = _run(["--slide-csv", csv_path, "--output-dir", str(out)], capsys)
+
+    assert code == 1
+    assert written_before_b == [True]  # A's files were written as soon as it finished
+    assert (out / "C_paladin_results.csv").exists()
+    assert not (out / "B_paladin_results.csv").exists()
+    assert not (out / "C_aeon_results.csv").exists()  # subtype given: Aeon not run
+    combined = pd.read_csv(out / "combined_paladin_results.csv")
+    assert set(combined["Slide"]) == {"A", "C"}
+    aeon = pd.read_csv(out / "combined_aeon_results.csv")
+    assert list(aeon.columns) == ["Cancer Subtype", "A"]  # labelled; no fake C column
+    assert any(
+        "2/3 samples succeeded" in m and "B (CUDA error: out of memory)" in m
+        for m in log_messages
+    )
+
+
+def test_grouped_sample_is_written_under_its_sample_id(tmp_path, capsys):
+    out = tmp_path / "o"
+    for name in ("a.svs", "b.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "a.svs,Primary,Female,Lung,Unknown,Biopsy,pt/01",
+            "b.svs,Primary,Female,Lung,Unknown,Biopsy,pt/01",
+        ],
+    )
+    mask, aeon, paladin = _results()
+    feature_mock = MagicMock()
+    with (
+        patch(
+            "mosaic.cli.runners.extract_slide_features",
+            return_value=(mask, feature_mock, MagicMock()),
+        ),
+        patch(
+            "mussel.utils.feature_extract.aggregate_sample_features",
+            return_value={"pt/01": (MagicMock(shape=(8, 3)), None)},
+            create=True,
+        ),
+        patch("mosaic.inference.data.encode_sex", return_value=1),
+        patch("mosaic.inference.data.encode_tissue_site", return_value=0),
+        patch(
+            "mosaic.cli.runners.run_inference_from_features",
+            return_value=(aeon, paladin),
+        ),
+    ):
+        code, err = _run(["--slide-csv", csv_path, "--output-dir", str(out)], capsys)
+    assert code is None, err
+    assert (out / "pt_01_paladin_results.csv").exists()  # "/" made safe
+    assert set(pd.read_csv(out / "combined_paladin_results.csv")["Slide"]) == {"pt/01"}
+    assert (out / "000_a_mask.png").exists() and (out / "001_b_mask.png").exists()
+
+
+def test_optimus_download_message_only_when_downloading(log_messages):
+    import mosaic.model_download as md
+
+    with patch("huggingface_hub.try_to_load_from_cache", return_value="/cache/file"):
+        assert md._optimus_cached() is True
+    with patch("huggingface_hub.try_to_load_from_cache", return_value=None):
+        assert md._optimus_cached() is False

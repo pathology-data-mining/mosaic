@@ -112,23 +112,24 @@ If Docker is not required, prefer the native `mosaic` command documented in [REA
 # Show help
 ./mosaic-docker --help
 
-# Process a single slide
+# Process a single slide (subtype Unknown: Aeon infers it, so --sex is required)
 ./mosaic-docker --slide-path /path/to/slide.svs \
                 --output-dir /path/to/output \
                 --site-type Primary \
                 --cancer-subtype Unknown \
+                --sex Female \
                 --segmentation-config Resection
 
 # Process multiple slides from a CSV file
 ./mosaic-docker --slide-csv /path/to/slides.csv \
                 --output-dir /path/to/output
 
-# Process a breast cancer slide with IHC subtype
+# Process a slide with a known cancer subtype (Aeon skipped; --sex optional)
 ./mosaic-docker --slide-path /path/to/breast_slide.svs \
                 --output-dir /path/to/output \
                 --site-type Primary \
-                --cancer-subtype BRCA \
-                --ihc-subtype "HR+/HER2-"
+                --cancer-subtype BRCA
+# (--ihc-subtype is accepted for compatibility but currently has no effect)
 ```
 
 #### How it works

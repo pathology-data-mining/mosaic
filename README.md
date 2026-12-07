@@ -175,31 +175,32 @@ execution, use `./mosaic-docker` and see [README-docker.md](README-docker.md).
 
 ##### Processing Options
 
-- `--slide-path PATH`: Path to a single slide for processing (mutually exclusive with `--slide-csv`)
+- `--slide-path PATH`: Path to a single slide (`.svs`, `.tif` or `.tiff`). Cannot be combined with `--slide-csv`
 - `--slide-csv PATH`: CSV file with slide settings for batch processing (see [CSV File Format](#csv-file-format))
-- `--output-dir PATH`: Directory to save output results (required for CLI processing)
+- `--output-dir PATH`: Directory to save output results (required for CLI processing; created if needed). Existing result files with the same names are overwritten, with a warning listing them
+
+Inputs are checked before any model is downloaded or loaded: missing or unreadable
+slides, unsupported file types, unrecognised settings values, a missing `--sex` where
+Aeon must run, and an unusable `--output-dir` are all reported at once as
+`mosaic: error: ...` with exit code 2.
 
 ##### Single Slide Parameters
 
 These options apply when using `--slide-path` for single slide processing:
 
 - `--site-type {Primary,Metastatic}`: Site type of the slide (default: `Primary`)
-- `--cancer-subtype CODE`: Cancer subtype OncoTree code (default: `Unknown` to infer with Aeon model)
+- `--cancer-subtype SUBTYPE`: OncoTree code (e.g. `LUAD`) or subtype name, in any case (default: `Unknown`, which lets Aeon infer it). An unrecognised value is an error rather than being treated as `Unknown`
 - `--segmentation-config {Biopsy,Resection,TCGA}`: Tissue segmentation configuration (default: `Biopsy`)
-- `--ihc-subtype SUBTYPE`: IHC subtype for breast cancer (BRCA) only. Options:
-  - `HR+/HER2+`
-  - `HR+/HER2-`
-  - `HR-/HER2+`
-  - `HR-/HER2-`
-- `--sex {Male,Female,Unknown}`: Patient sex for improved Aeon inference (default: `Unknown`)
-- `--tissue-site SITE`: Primary tissue site for improved Aeon inference (default: `Unknown`)
+- `--ihc-subtype SUBTYPE`: Breast IHC subtype (`HR+/HER2+`, `HR+/HER2-`, `HR-/HER2+`, `HR-/HER2-`). Accepted for compatibility but **currently has no effect** on the analysis
+- `--sex {Male,Female}`: Patient sex; required when the cancer subtype is `Unknown`, because Aeon uses it
+- `--tissue-site SITE`: Tissue site, in any case (default: `Unknown`); an unrecognised site is an error
   - Examples: `Lung`, `Breast`, `Colon`, `Liver`, `Brain`, `Lymph Node`, `Bone`
   - See `data/tissue_site_original_to_idx.csv` for complete list
 - `--paladin-weights {ats,subtype}`: Which Paladin biomarker models to use (default: `ats`). Applies to single-slide and batch (`--slide-csv`) runs. See [Paladin Biomarker Weights](#paladin-biomarker-weights)
 
 ##### Performance & Processing
 
-- `--num-workers N`: DataLoader workers for tile feature extraction (default: 4)
+- `--num-workers N`: DataLoader workers for tile feature extraction (default: chosen for the GPU)
   - On most GPUs at least 8 workers are used (`max(N, 8)`), so only values above 8 change anything
   - On a T4 or ZeroGPU the hardware defaults (4 and 0 workers) are used regardless
   - Aeon and Paladin inference always use 0 workers (the features are already in memory)
@@ -241,16 +242,30 @@ If setting port to run in server mode, you may check for available ports using `
 When processing a single slide, the following files are generated in the output directory:
 
 - `{slide_name}_mask.png`: Visualization of the tissue segmentation
-- `{slide_name}_aeon_results.csv`: Cancer subtype predictions with confidence scores (if cancer subtype was set to "Unknown")
-- `{slide_name}_paladin_results.csv`: Biomarker predictions for the slide. The `Weights` column shows which Paladin models produced each prediction. A blank `Prob. Present` means that biomarker's model failed to run (a warning is logged).
+- `{slide_name}_aeon_results.csv`: Cancer subtype predictions (`Cancer Subtype`, `Confidence`). Written only when Aeon ran, i.e. the cancer subtype was `Unknown`
+- `{slide_name}_paladin_results.csv`: Biomarker predictions, with columns `Slide`, `Cancer Subtype`, `Biomarker`, `Prob. Present`, `Weights` (the same as the web UI's download). `Weights` shows which Paladin models produced each prediction. A blank `Prob. Present` means that biomarker's model failed to run (a warning is logged).
 - `run_metadata.json`: Provenance for every output in the directory: Mosaic version and commit, Mussel and Paladin versions and commits, pinned model revisions, tile-subsampling settings, and the run's inputs
+
+Cancer subtypes are written as `Name (CODE)`, e.g. `Lung Adenocarcinoma (LUAD)`.
 
 ### Batch Processing
 
-When processing multiple slides, in addition to individual slide outputs, combined results are generated:
+A batch writes, for each sample (a slide, or the slides sharing a Sample ID), as soon as that sample finishes:
 
-- `combined_aeon_results.csv`: Cancer subtype predictions for all slides in a single file
-- `combined_paladin_results.csv`: Biomarker predictions for all slides in a single file
+- `{NNN}_{slide_name}_mask.png`: Tissue segmentation of each slide (`NNN` is the slide's row number in the CSV, from `000`)
+- `{sample_id}_aeon_results.csv`: Cancer subtype predictions, when Aeon ran for the sample
+- `{sample_id}_paladin_results.csv`: Biomarker predictions; the `Slide` column holds the Sample ID
+
+Characters that cannot appear in file names (such as `/`) are replaced with `_` in `{sample_id}`.
+When all samples are done it writes:
+
+- `combined_aeon_results.csv`: `Cancer Subtype` plus one confidence column per sample, named by its Sample ID (samples whose subtype was given have no column)
+- `combined_paladin_results.csv`: Biomarker predictions for all samples
+- `run_metadata.json` (written once the inputs have passed the checks)
+
+If a sample fails (for example, out of GPU memory), the error is logged, the remaining
+samples still run, the combined files cover the samples that succeeded, and `mosaic`
+ends with a summary and exit code 1.
 
 ## Examples
 
@@ -266,16 +281,15 @@ mosaic --slide-path /data/slides/sample.svs \
        --tissue-site Lung
 ```
 
-### Example 2: Process a single breast cancer slide with known IHC subtype
+### Example 2: Process a single slide with a known cancer subtype
+
+Aeon is skipped and `--sex` is optional; the subtype can be a code or a name, in any case.
 
 ```bash
 mosaic --slide-path /data/slides/breast_sample.svs \
        --output-dir /data/results \
-       --site-type Primary \
        --cancer-subtype BRCA \
-       --ihc-subtype "HR+/HER2-" \
        --segmentation-config Biopsy \
-       --sex Female \
        --tissue-site Breast
 ```
 
@@ -284,11 +298,14 @@ mosaic --slide-path /data/slides/breast_sample.svs \
 Create a CSV file `slides.csv` with the following format:
 
 ```csv
-Slide,Site Type,Cancer Subtype,Segmentation Config,IHC Subtype,Sex,Tissue Site
-/data/slides/sample1.svs,Primary,Unknown,Resection,,Female,Lung
-/data/slides/sample2.svs,Metastatic,LUAD,Biopsy,,,Liver
-/data/slides/sample3.svs,Primary,BRCA,TCGA,HR+/HER2-,Female,Breast
+Slide,Site Type,Cancer Subtype,Segmentation Config,Sex,Tissue Site,Sample ID
+/data/slides/sample1.svs,Primary,Unknown,Resection,Female,Lung,
+/data/slides/sample2.svs,Metastatic,LUAD,Biopsy,,Liver,
+/data/slides/patient7_block1.svs,Primary,BRCA,TCGA,Female,Breast,patient7
+/data/slides/patient7_block2.svs,Primary,BRCA,TCGA,Female,Breast,patient7
 ```
+
+The two `patient7` slides share a Sample ID, so they are analysed together as one sample.
 
 Then run:
 
@@ -496,7 +513,7 @@ When processing multiple slides using the `--slide-csv` option, the CSV file mus
 
 ### Required Columns
 
-- **Slide**: Full path to the WSI file (e.g., `/path/to/slide.svs`)
+- **Slide**: Path to the WSI file (`.svs`, `.tif` or `.tiff`). A relative path is resolved against the CSV file's folder; if the file is not there but exists relative to the current directory, that is used (older CSVs were written that way)
 - **Site Type**: Either `Primary` or `Metastatic`
 
 ### Conditionally Required Columns
@@ -506,13 +523,10 @@ When processing multiple slides using the `--slide-csv` option, the CSV file mus
 
 ### Optional Columns
 
-- **Cancer Subtype**: OncoTree code for the cancer subtype (e.g., `LUAD`, `BRCA`, `COAD`). Use `Unknown` to let Aeon infer the cancer type.
+- **Cancer Subtype**: OncoTree code (e.g., `LUAD`, `BRCA`, `COAD`) or subtype name, in any case. Use `Unknown` to let Aeon infer the cancer type.
 - **Segmentation Config**: One of `Biopsy`, `Resection`, or `TCGA`. Defaults to `Biopsy` if not specified.
-- **IHC Subtype**: For breast cancer (BRCA) only. One of:
-  - `HR+/HER2+`
-  - `HR+/HER2-`
-  - `HR-/HER2+`
-  - `HR-/HER2-`
+- **Sample ID**: Rows sharing a Sample ID are analysed as **one sample**: their tile features are combined before Aeon and Paladin run, with the first row's Sex, Site Type, Tissue Site and Cancer Subtype (a warning is logged if they differ). A blank Sample ID gives the slide its own sample, named after the file (`_2`, `_3`, ... if that name is taken).
+- **IHC Subtype**: Ignored; the column is accepted (and dropped) for compatibility with older CSVs.
 - **Sex**: Patient sex for improved Aeon cancer subtype inference. One of `Male`, `Female`, or blank when **Cancer Subtype** is known.
 - **Tissue Site**: Primary tissue site for improved Aeon cancer subtype inference. Examples include:
   - `Lung`
@@ -526,11 +540,15 @@ When processing multiple slides using the `--slide-csv` option, the CSV file mus
 
 ### CSV Example
 
+Values are matched case-insensitively. Unlike the web interface, which corrects an
+unrecognised value and warns, the CLI stops and lists every unrecognised value, so a
+misspelt subtype never silently becomes `Unknown`.
+
 ```csv
-Slide,Site Type,Cancer Subtype,Segmentation Config,IHC Subtype,Sex,Tissue Site
-/data/slides/lung1.svs,Primary,LUAD,Resection,,Male,Lung
-/data/slides/breast1.svs,Primary,BRCA,Biopsy,HR+/HER2-,Female,Breast
-/data/slides/unknown1.svs,Metastatic,Unknown,TCGA,,,Liver
+Slide,Site Type,Cancer Subtype,Segmentation Config,Sex,Tissue Site,Sample ID
+/data/slides/lung1.svs,Primary,LUAD,Resection,Male,Lung,
+/data/slides/breast1.svs,Primary,BRCA,Biopsy,Female,Breast,
+/data/slides/unknown1.svs,Metastatic,Unknown,TCGA,Female,Liver,
 ```
 
 ## Cancer Subtypes

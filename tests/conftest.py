@@ -111,6 +111,10 @@ def _accept_fake_slides(request, monkeypatch):
     """
     if request.node.get_closest_marker("real_slide_check"):
         return
+    import mosaic.cli.validation as cli_validation
+
+    # The CLI checks slides (path, type, readability) before loading models.
+    monkeypatch.setattr(cli_validation, "slide_problem", lambda path, read=True: None)
     try:
         import mosaic.ui.pipeline as pipeline
     except Exception:  # pylint: disable=broad-except

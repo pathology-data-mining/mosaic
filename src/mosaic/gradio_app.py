@@ -8,31 +8,102 @@ Routes command-line invocations to the appropriate mode:
 Heavy logic lives in dedicated sub-modules:
   mosaic.model_download   — HuggingFace model/metadata downloading
   mosaic.cli.args         — argument parser construction
+  mosaic.cli.validation   — input checks, run before any model is downloaded
   mosaic.cli.runners      — single-slide and batch execution
+
+Those (and the UI) import torch and Gradio, which takes ~20 s, so they are
+loaded on first use (module ``__getattr__``): ``mosaic --help`` and input
+errors answer immediately.
 """
 
-import pandas as pd
-from argparse import ArgumentParser
+import importlib
+import sys
+from argparse import ArgumentParser  # noqa: F401  (tests patch parse_args here)
 from pathlib import Path
+
+import pandas as pd
 from loguru import logger
 
 from mosaic import __version__
 from mosaic.build_info import log_runtime_build_info
-from mosaic.data_directory import get_data_directory
+from mosaic.cli import validation
 from mosaic.cli.args import build_parser
-from mosaic.cli.runners import run_batch, run_single_slide
-from mosaic.model_download import download_and_process_models, download_metadata
-from mosaic.ui import launch_gradio
-from mosaic.ui.pipeline import set_cancer_subtype_maps
-from mosaic.ui.utils import get_oncotree_code_name
+from mosaic.cli.validation import CliInputError
+
+_LAZY = {
+    "download_and_process_models": "mosaic.model_download",
+    "download_metadata": "mosaic.model_download",
+    "download_models": "mosaic.model_download",
+    "get_data_directory": "mosaic.data_directory",
+    "launch_gradio": "mosaic.ui",
+    "set_cancer_subtype_maps": "mosaic.ui.pipeline",
+    "get_oncotree_code_name": "mosaic.ui.utils",
+    "prepare_batch": "mosaic.cli.runners",
+    "prepare_single": "mosaic.cli.runners",
+    "run_batch": "mosaic.cli.runners",
+    "run_single_slide": "mosaic.cli.runners",
+}
+
+
+def __getattr__(name):
+    if name in _LAZY:
+        return getattr(importlib.import_module(_LAZY[name]), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name):
+    """The module attribute ``name``: a test's patch if set, else imported."""
+    return getattr(sys.modules[__name__], name)
+
+
+def _input_error(parser: ArgumentParser, message: str) -> None:
+    """Report bad input like argparse does (exit code 2), without the usage
+    block, which says nothing about a missing file or a misspelt value."""
+    parser.exit(2, f"{parser.prog}: error: {message}\n")
+
+
+def _quick_checks(parser: ArgumentParser, args) -> None:
+    """Checks that need no models, data or slide reader."""
+    problem = validation.output_dir_problem(args.output_dir)
+    if problem:
+        parser.error(problem)
+    if args.slide_path:
+        problem = validation.slide_problem(args.slide_path, read=False)
+        if problem:
+            _input_error(parser, problem)
+    elif not Path(args.slide_csv).is_file():
+        _input_error(parser, f"settings CSV {args.slide_csv} not found")
+
+
+def _local_subtype_maps():
+    """Subtype maps from the cached model data (--skip-model-download)."""
+    logger.info("Skipping model download, using cached models...")
+    cache_dir = _lazy("get_data_directory")()
+    model_map = pd.read_csv(Path(cache_dir) / "paladin_model_map.csv")
+    cancer_subtypes = model_map["cancer_subtype"].unique().tolist()
+    get_name = _lazy("get_oncotree_code_name")
+    cancer_subtype_name_map = {"Unknown": "UNK"}
+    cancer_subtype_name_map.update(
+        {f"{get_name(code)} ({code})": code for code in cancer_subtypes}
+    )
+    reversed_cancer_subtype_name_map = {
+        value: key for key, value in cancer_subtype_name_map.items()
+    }
+    _lazy("set_cancer_subtype_maps")(
+        cancer_subtype_name_map, reversed_cancer_subtype_name_map, cancer_subtypes
+    )
+    return cancer_subtype_name_map, reversed_cancer_subtype_name_map, cancer_subtypes
 
 
 def main():
     """Entry point: parse arguments and dispatch to the correct mode."""
-    log_runtime_build_info(__version__)
     parser = build_parser()
     args = parser.parse_args()
+    cli_mode = bool(args.slide_path or args.slide_csv)
+    if cli_mode:
+        _quick_checks(parser, args)
 
+    log_runtime_build_info(__version__)
     if args.debug:
         logger.add("debug.log", level="DEBUG")
         logger.debug("Debug logging enabled")
@@ -40,66 +111,39 @@ def main():
     # Handle model download options
     if getattr(args, "download_models_only", False):
         logger.info("Downloading models from HuggingFace...")
-        download_and_process_models()
+        _lazy("download_and_process_models")()
         logger.info("✓ Model download complete. Exiting.")
         return
 
-    is_launching_ui = not args.slide_path and not args.slide_csv
-
-    if not getattr(args, "skip_model_download", False):
-        if is_launching_ui:
-            # UI mode: metadata only (fast); models download in background
-            (
-                cancer_subtype_name_map,
-                reversed_cancer_subtype_name_map,
-                cancer_subtypes,
-            ) = download_metadata()
-        else:
-            # CLI mode: download everything synchronously
-            (
-                cancer_subtype_name_map,
-                reversed_cancer_subtype_name_map,
-                cancer_subtypes,
-            ) = download_and_process_models()
+    skip_download = getattr(args, "skip_model_download", False)
+    if skip_download:
+        maps = _local_subtype_maps()
     else:
-        logger.info("Skipping model download, using cached models...")
-        cache_dir = get_data_directory()
-        model_map = pd.read_csv(Path(cache_dir) / "paladin_model_map.csv")
-        cancer_subtypes = model_map["cancer_subtype"].unique().tolist()
-        cancer_subtype_name_map = {"Unknown": "UNK"}
-        cancer_subtype_name_map.update(
-            {
-                f"{get_oncotree_code_name(code)} ({code})": code
-                for code in cancer_subtypes
-            }
-        )
-        reversed_cancer_subtype_name_map = {
-            value: key for key, value in cancer_subtype_name_map.items()
-        }
-        set_cancer_subtype_maps(
-            cancer_subtype_name_map, reversed_cancer_subtype_name_map, cancer_subtypes
-        )
+        # Metadata only (fast). The UI downloads models in the background; the
+        # CLI downloads them after its inputs pass every check.
+        maps = _lazy("download_metadata")()
 
-    if args.slide_path and not args.slide_csv:
-        run_single_slide(
-            args,
-            cancer_subtype_name_map,
-            cancer_subtypes,
-            reversed_cancer_subtype_name_map,
-        )
-    elif args.slide_csv:
-        run_batch(
-            args,
-            cancer_subtype_name_map,
-            cancer_subtypes,
-            reversed_cancer_subtype_name_map,
-        )
-    else:
-        launch_gradio(
+    if not cli_mode:
+        _lazy("launch_gradio")(
             server_name=args.server_name,
             server_port=args.server_port,
             share=args.share,
         )
+        return
+
+    single = bool(args.slide_path)
+    try:
+        settings = _lazy("prepare_single" if single else "prepare_batch")(args, *maps)
+    except CliInputError as e:
+        _input_error(parser, str(e))
+
+    if not skip_download:
+        _lazy("download_models")()
+
+    if single:
+        _lazy("run_single_slide")(args, *maps, settings=settings)
+    elif not _lazy("run_batch")(args, *maps, settings=settings):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
