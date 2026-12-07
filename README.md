@@ -256,16 +256,27 @@ A batch writes, for each sample (a slide, or the slides sharing a Sample ID), as
 - `{sample_id}_aeon_results.csv`: Cancer subtype predictions, when Aeon ran for the sample
 - `{sample_id}_paladin_results.csv`: Biomarker predictions; the `Slide` column holds the Sample ID
 
-Characters that cannot appear in file names (such as `/`) are replaced with `_` in `{sample_id}`.
+Characters that cannot appear in file names (such as `/` or spaces) are replaced with `_` in
+`{sample_id}`; Sample IDs that would then share a file name (e.g. `pt 1` and `pt_1`) are refused.
 When all samples are done it writes:
 
 - `combined_aeon_results.csv`: `Cancer Subtype` plus one confidence column per sample, named by its Sample ID (samples whose subtype was given have no column)
 - `combined_paladin_results.csv`: Biomarker predictions for all samples
 - `run_metadata.json` (written once the inputs have passed the checks)
 
-If a sample fails (for example, out of GPU memory), the error is logged, the remaining
-samples still run, the combined files cover the samples that succeeded, and `mosaic`
-ends with a summary and exit code 1.
+If a sample fails (for example, out of GPU memory), a one-line error is logged and the
+full traceback is appended to `failed_samples.log`; the remaining samples still run, the
+combined files cover the samples that succeeded, and `mosaic` ends with a summary and exit
+code 1.
+
+Rerunning a batch into the same `--output-dir` first removes that batch's earlier result
+files (the per-sample, combined and mask files for its Sample IDs, and `failed_samples.log`),
+listing them in a warning, so no old result is left looking like part of the new run.
+
+**Changed in this version** (for scripts reading the outputs): Paladin CSVs name the sample
+column `Slide` (it was `Sample` in batch files) and write subtypes as `Name (CODE)` (they
+were OncoTree codes in per-sample files); `{sample_id}` in file names is made file-safe;
+no Aeon file is written for a sample whose subtype was given (it held a placeholder `1.0`).
 
 ## Examples
 

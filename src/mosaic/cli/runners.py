@@ -126,15 +126,52 @@ def _paladin_table(paladin_results: pd.DataFrame, sample_id: str) -> pd.DataFram
     return table
 
 
-def _warn_overwrites(output_dir: Path, names: list[str]) -> None:
-    existing = [n for n in names if (output_dir / n).exists()]
+def _warn_overwrites(output_dir: Path, names: list[str], remove=()) -> None:
+    """Warn about files this run replaces; delete ``remove`` (outputs of an
+    earlier run that this run may not rewrite, which would otherwise look
+    current next to the new results)."""
+    existing = [n for n in [*names, *remove] if (output_dir / n).exists()]
     if existing:
         shown = ", ".join(existing[:5]) + (
             f" and {len(existing) - 5} more" if len(existing) > 5 else ""
         )
         logger.warning(
-            f"Overwriting {len(existing)} existing file(s) in {output_dir}: {shown}"
+            f"Replacing {len(existing)} existing file(s) in {output_dir}: {shown}"
         )
+    for name in remove:
+        (output_dir / name).unlink(missing_ok=True)
+
+
+ERROR_LOG = "failed_samples.log"
+
+
+def _log_failure(path: Path, sample_id: str, error: BaseException) -> None:
+    """Append the full traceback, so a batch run's failure can be diagnosed
+    without rerunning it with --debug."""
+    import traceback
+
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"=== {sample_id}\n")
+        f.write("".join(traceback.format_exception(error)))
+        f.write("\n")
+
+
+def _free_memory_after_failure(model_cache) -> None:
+    """A failed sample (e.g. CUDA out of memory) may leave tensors or a
+    half-loaded Paladin model behind; release them before the next sample."""
+    import gc
+
+    import torch
+
+    from mosaic.health import release_memory
+
+    cleanup_paladin = getattr(model_cache, "cleanup_paladin", None)
+    if callable(cleanup_paladin):
+        cleanup_paladin()
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    release_memory()
 
 
 def _check_settings(
@@ -312,13 +349,24 @@ def prepare_batch(
         str(validation.resolve_csv_slide_path(slide, args.slide_csv))
         for slide in settings_df["Slide"]
     ]
-    return _check_settings(
+    settings_df = _check_settings(
         settings_df,
         cancer_subtype_name_map,
         cancer_subtypes,
         reversed_cancer_subtype_name_map,
         scope="batch",
     )
+    by_file_name: dict = {}
+    for sid in _sample_groups(settings_df):
+        by_file_name.setdefault(_safe_name(sid), []).append(sid)
+    clashes = [ids for ids in by_file_name.values() if len(ids) > 1]
+    if clashes:
+        raise CliInputError(
+            "Sample IDs would share output file names: "
+            + "; ".join(" and ".join(repr(i) for i in ids) for ids in clashes)
+            + ". Make them differ in more than spaces or punctuation."
+        )
+    return settings_df
 
 
 def _sample_groups(settings_df: pd.DataFrame) -> dict:
@@ -326,7 +374,9 @@ def _sample_groups(settings_df: pd.DataFrame) -> dict:
     groups: dict = {}
     for idx in range(len(settings_df)):
         row = settings_df.iloc[idx]
-        sid = str(row.get("Sample ID", "") or "") or Path(str(row["Slide"])).stem
+        value = row.get("Sample ID", "")
+        # numeric IDs arrive as ints: 0 is an ID, not a blank
+        sid = Path(str(row["Slide"])).stem if validation.is_blank(value) else str(value)
         groups.setdefault(sid, []).append((idx, row["Slide"], row))
     return groups
 
@@ -377,14 +427,17 @@ def run_batch(
         f"Processing {len(settings)} slides → {len(groups)} samples"
         f"{' (multi-slide mode)' if is_multi_slide else ''}"
     )
-    expected = ["run_metadata.json", "combined_aeon_results.csv"]
-    expected += ["combined_paladin_results.csv"]
+    # Results of an earlier run into this folder are removed up front: a
+    # sample that now fails, or no longer runs Aeon, would otherwise leave its
+    # old files looking like this run's.
+    previous = ["combined_aeon_results.csv", "combined_paladin_results.csv"]
+    previous += [ERROR_LOG]
     for sid, slide_list in groups.items():
-        expected += [f"{_safe_name(sid)}_paladin_results.csv"]
-        if _aeon_ran(slide_list[0][2]["Cancer Subtype"]):
-            expected += [f"{_safe_name(sid)}_aeon_results.csv"]
-        expected += [_mask_name(idx, slide) for idx, slide, _ in slide_list]
-    _warn_overwrites(output_dir, expected)
+        previous += [
+            f"{_safe_name(sid)}_{kind}_results.csv" for kind in ("paladin", "aeon")
+        ]
+        previous += [_mask_name(idx, slide) for idx, slide, _ in slide_list]
+    _warn_overwrites(output_dir, ["run_metadata.json"], remove=previous)
     _write_run_metadata(output_dir, args, _run_inputs(args))
 
     model_cache = load_all_models(use_gpu=True, aggressive_memory_mgmt=None)
@@ -412,8 +465,10 @@ def run_batch(
                 reason = str(e).splitlines()[0] if str(e) else type(e).__name__
                 if getattr(args, "debug", False):
                     logger.opt(exception=e).error(f"[{sample_id}] failed")
-                logger.error(f"[{sample_id}] failed: {reason}")
+                logger.error(f"[{sample_id}] failed: {reason} (details in {ERROR_LOG})")
+                _log_failure(output_dir / ERROR_LOG, sample_id, e)
                 failures.append((sample_id, reason))
+                _free_memory_after_failure(model_cache)
                 continue
             aeon_table, paladin_table = _save_sample_outputs(
                 output_dir,

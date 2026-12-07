@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 import pandas as pd
+from loguru import logger
 
 SLIDE_EXTENSIONS = (".svs", ".tif", ".tiff")
 SITE_TYPES = ("Primary", "Metastatic")
@@ -53,7 +54,13 @@ def slide_problem(path, read: bool = True) -> str | None:
 
         error = slide_read_error(path)
         if error:
-            return f"{path}: {error.split(': ', 1)[-1]}" if ": " in error else error
+            # slide_read_error names the file itself; say it once, by its path
+            reason = (
+                error[len(path.name) :].lstrip(" :")
+                if error.startswith(path.name)
+                else error
+            )
+            return f"{path}: {reason}"
     return None
 
 
@@ -82,9 +89,14 @@ def resolve_csv_slide_path(slide: str, csv_path: str | Path) -> Path:
     if path.is_absolute():
         return path
     beside_csv = Path(csv_path).resolve().parent / path
-    if beside_csv.exists() or not path.exists():
+    if beside_csv.exists():
+        if path.exists() and path.resolve() != beside_csv.resolve():
+            logger.warning(
+                f"{slide} exists both beside the CSV and in the current "
+                f"directory; using {beside_csv}"
+            )
         return beside_csv
-    return path.resolve()
+    return path.resolve() if path.exists() else beside_csv
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +104,8 @@ def resolve_csv_slide_path(slide: str, csv_path: str | Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _blank(value) -> bool:
+def is_blank(value) -> bool:
+    """Empty, None or NaN (as read from a CSV)."""
     return (
         value is None
         or (isinstance(value, float) and pd.isna(value))
@@ -104,7 +117,7 @@ def match_cancer_subtype(value, cancer_subtype_name_map: dict) -> str | None:
     """The display name for a subtype given as an OncoTree code, a display
     name or the name without its code, in any case; "Unknown" for a blank or
     "Unknown"; None if it matches nothing."""
-    if _blank(value) or str(value).strip().lower() in ("unknown", "unk"):
+    if is_blank(value) or str(value).strip().lower() in ("unknown", "unk"):
         return "Unknown"
     text = str(value).strip().lower()
     for name, code in cancer_subtype_name_map.items():
@@ -154,7 +167,7 @@ def canonicalize_settings(
             settings.at[idx, "Cancer Subtype"] = subtype
 
         site = row["Tissue Site"]
-        if _blank(site):
+        if is_blank(site):
             settings.at[idx, "Tissue Site"] = "Unknown"
         else:
             matched = _match_choice(site, tissue_sites)
@@ -167,7 +180,7 @@ def canonicalize_settings(
                 settings.at[idx, "Tissue Site"] = matched
 
         sex = row["Sex"]
-        if _blank(sex) or str(sex).strip().lower() == "unknown":
+        if is_blank(sex) or str(sex).strip().lower() == "unknown":
             settings.at[idx, "Sex"] = ""
         else:
             matched = _match_choice(sex, sex_options)
@@ -184,7 +197,7 @@ def canonicalize_settings(
             ("Segmentation Config", SEGMENTATION_CONFIGS, "Biopsy"),
         ):
             value = row[column]
-            if _blank(value):
+            if is_blank(value):
                 settings.at[idx, column] = default
                 continue
             matched = _match_choice(value, choices)
@@ -202,7 +215,7 @@ def sex_problems(settings_df: pd.DataFrame, scope: str = "slide") -> list[str]:
     """Rows where Aeon must infer the subtype but no sex is given."""
     problems = []
     for _, row in settings_df.iterrows():
-        if row["Cancer Subtype"] in ("Unknown", None, "") and _blank(row["Sex"]):
+        if row["Cancer Subtype"] in ("Unknown", None, "") and is_blank(row["Sex"]):
             where = (
                 "single-slide processing"
                 if scope == "single"

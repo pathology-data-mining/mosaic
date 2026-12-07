@@ -307,8 +307,7 @@ def test_single_slide_outputs(tmp_path, capsys, log_messages):
         json.loads((out / "run_metadata.json").read_text())["inputs"]["sex"] == "Female"
     )
     assert any(
-        "Overwriting 1 existing file(s)" in m and "a_mask.png" in m
-        for m in log_messages
+        "Replacing 1 existing file(s)" in m and "a_mask.png" in m for m in log_messages
     )
 
 
@@ -465,8 +464,11 @@ def test_failed_sample_does_not_lose_the_batch(tmp_path, capsys, log_messages):
         "2/3 samples succeeded" in m and "B (CUDA error: out of memory)" in m
         for m in log_messages
     )
-    # one line per failure; the traceback only with --debug
+    # one line per failure on the terminal; the traceback goes to a log file
     assert not log_messages.mock.opt.called
+    error_log = (out / "failed_samples.log").read_text()
+    assert "=== B" in error_log and "Traceback" in error_log
+    assert "RuntimeError: CUDA error: out of memory" in error_log
 
 
 def test_grouped_sample_is_written_under_its_sample_id(tmp_path, capsys):
@@ -513,3 +515,98 @@ def test_optimus_download_message_only_when_downloading(log_messages):
         assert md._optimus_cached() is True
     with patch("huggingface_hub.try_to_load_from_cache", return_value=None):
         assert md._optimus_cached() is False
+
+
+def test_numeric_sample_ids_group_slides_including_zero(tmp_path, capsys):
+    """An all-numeric Sample ID column is read as ints; 0 is an ID, not blank."""
+    from mosaic.cli.runners import _sample_groups
+
+    settings = pd.DataFrame(
+        {"Slide": ["a.svs", "b.svs", "c.svs", "d.svs"], "Sample ID": [0, 0, 1, 1]}
+    )
+    groups = _sample_groups(settings)
+    assert {k: [s for _, s, _ in v] for k, v in groups.items()} == {
+        "0": ["a.svs", "b.svs"],
+        "1": ["c.svs", "d.svs"],
+    }
+
+
+def test_sample_ids_that_share_a_file_name_are_refused(tmp_path, capsys, _stubs):
+    for name in ("a.svs", "b.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "a.svs,Primary,Female,Lung,LUAD,Biopsy,pt 1",
+            "b.svs,Primary,Female,Lung,LUAD,Biopsy,pt_1",
+        ],
+    )
+    code, err = _run(
+        ["--slide-csv", csv_path, "--output-dir", str(tmp_path / "o")], capsys
+    )
+    assert code == 2
+    assert "share output file names" in err and "'pt 1'" in err
+    _stubs["load_models"].assert_not_called()
+
+
+def test_a_rerun_removes_results_it_will_not_rewrite(tmp_path, capsys):
+    """Old files must not sit next to a new run's results looking current."""
+    out = tmp_path / "o"
+    out.mkdir()
+    for stale in ("combined_aeon_results.csv", "A_aeon_results.csv"):
+        (out / stale).write_text("old")
+    _slide(tmp_path, "a.svs")
+    # subtype now given: this run writes no Aeon files
+    csv_path = _csv(tmp_path, ["a.svs,Primary,Female,Lung,LUAD,Biopsy,A"])
+    with patch(
+        "mosaic.cli.runners.analyze_slide", return_value=_results(subtype_given=True)
+    ):
+        code, err = _run(["--slide-csv", csv_path, "--output-dir", str(out)], capsys)
+    assert code is None, err
+    assert not (out / "combined_aeon_results.csv").exists()
+    assert not (out / "A_aeon_results.csv").exists()
+    assert (out / "A_paladin_results.csv").exists()
+
+
+def test_memory_is_released_after_a_failed_sample(tmp_path, capsys, _stubs):
+    for name in ("a.svs", "b.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "a.svs,Primary,Female,Lung,LUAD,Biopsy,A",
+            "b.svs,Primary,Female,Lung,LUAD,Biopsy,B",
+        ],
+    )
+    cache = _stubs["load_models"].return_value
+
+    def analyze(slide_path, **kwargs):
+        if Path(slide_path).name == "a.svs":
+            raise RuntimeError("CUDA error: out of memory")
+        return _results(subtype_given=True)
+
+    with (
+        patch("mosaic.cli.runners.analyze_slide", side_effect=analyze),
+        patch("mosaic.health.release_memory") as release,
+    ):
+        code, _ = _run(
+            ["--slide-csv", csv_path, "--output-dir", str(tmp_path / "o")], capsys
+        )
+    assert code == 1
+    cache.cleanup_paladin.assert_called_once()
+    release.assert_called_once()
+    cache.cleanup.assert_called_once()
+
+
+@pytest.mark.real_slide_check
+def test_unreadable_slide_message_reads_cleanly(tmp_path, monkeypatch):
+    from mosaic.cli import validation
+
+    path = Path(_slide(tmp_path, "x.svs"))
+    monkeypatch.setattr(
+        "mosaic.slide_validation.slide_read_error",
+        lambda p: "x.svs is not a readable whole-slide image (TiffFileError: not a TIFF file)",
+    )
+    assert validation.slide_problem(path) == (
+        f"{path}: is not a readable whole-slide image (TiffFileError: not a TIFF file)"
+    )
