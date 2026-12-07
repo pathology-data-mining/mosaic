@@ -1,14 +1,8 @@
 """Settings follow the slide they belong to; tables and CSVs per slide."""
 
+from ui_support import DEFAULT_SETTINGS as DEFAULTS
 from ui_support import write_settings_csv
 
-DEFAULTS = {
-    "Site Type": "Primary",
-    "Sex": "",
-    "Tissue Site": "Unknown",
-    "Cancer Subtype": "Unknown",
-    "Segmentation Config": "Biopsy",
-}
 LUAD = "TCGA-86-8074-01Z-00-DX1"
 
 

@@ -8,6 +8,7 @@ a small region is decoded, since some readers open lazily.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -28,4 +29,7 @@ def slide_read_error(path) -> str | None:
             slide.read_region((0, 0), level, (min(16, width), min(16, height)))
         return None
     except Exception as e:  # pylint: disable=broad-except
-        return f"{path.name} is not a readable whole-slide image ({e})"
+        # Readers append the offending bytes ("not a TIFF file b'not '");
+        # they mean nothing to the person who uploaded the file.
+        reason = re.sub(r"\s*b(['\"]).*\1\s*$", "", str(e)) or type(e).__name__
+        return f"{path.name} is not a readable whole-slide image ({reason})"

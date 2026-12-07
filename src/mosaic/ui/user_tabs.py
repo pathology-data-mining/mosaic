@@ -198,21 +198,22 @@ def create_my_files_tab(session_id_component=None):
                         gr.File(visible=False),
                     )
 
-                # Get result counts
+                # Count each slide's results from one listing (listing per
+                # slide re-read every result once per slide)
+                from collections import Counter
+
                 from mosaic.user_results import list_user_results as list_results
 
+                analyses = Counter(r.slide_id for r in list_results(username))
                 files_data = []
                 for slide in slides:
-                    # Count results for this slide
-                    results = list_results(username, slide_id=slide.slide_id)
-
                     files_data.append(
                         [
                             slide.slide_id,
                             slide.original_filename,
                             round(slide.size_bytes / (1024**2), 2),  # Convert to MB
                             slide.upload_time[:19],  # Truncate to datetime
-                            len(results),
+                            analyses[slide.slide_id],
                         ]
                     )
 

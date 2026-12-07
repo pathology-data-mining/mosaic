@@ -85,6 +85,34 @@ def get_tissue_sites() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _read_settings_csv(source) -> pd.DataFrame:
+    """Read a settings CSV as spreadsheet programs write them.
+
+    - Semicolon- or tab-separated files (e.g. Excel in many European locales)
+      are read with that separator; read as commas they have one column.
+    - Spaces around column names and text values are removed.
+    - Rows that are entirely blank (often left at the end) are dropped.
+    """
+    settings_df = pd.read_csv(source, na_filter=False)
+    if len(settings_df.columns) == 1:
+        header = str(settings_df.columns[0])
+        sep = next((s for s in (";", "\t") if s in header), None)
+        if sep is not None:
+            if hasattr(source, "seek"):
+                source.seek(0)
+            settings_df = pd.read_csv(source, na_filter=False, sep=sep)
+    settings_df.columns = [str(c).strip() for c in settings_df.columns]
+    if settings_df.empty:
+        return settings_df
+    settings_df = settings_df.apply(
+        lambda column: column.map(lambda v: v.strip() if isinstance(v, str) else v)
+    )
+    blank = settings_df.apply(
+        lambda row: all(str(v).strip() == "" for v in row), axis=1
+    )
+    return settings_df[~blank].reset_index(drop=True)
+
+
 def load_settings(slide_csv_path: str) -> pd.DataFrame:
     """Load slide analysis settings from a CSV file.
 
@@ -101,7 +129,7 @@ def load_settings(slide_csv_path: str) -> pd.DataFrame:
     Raises:
         ValueError: If one or more required columns are missing from the CSV.
     """
-    settings_df = pd.read_csv(slide_csv_path, na_filter=False)
+    settings_df = _read_settings_csv(slide_csv_path)
     if "Segmentation Config" not in settings_df.columns:
         settings_df["Segmentation Config"] = "Biopsy"
     if "Cancer Subtype" not in settings_df.columns:

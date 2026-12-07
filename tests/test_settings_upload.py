@@ -295,24 +295,20 @@ class TestCsvFormatEdgeCases:
         finally:
             Path(temp_path).unlink(missing_ok=True)
 
-    def test_load_settings_csv_with_tab_delimiter_fails(self):
-        """Test that TSV (tab-delimited) file raises error."""
+    def test_load_settings_csv_with_tab_delimiter_is_read(self):
+        """Tab-separated files are read with tabs (they used to fail)."""
         from mosaic.ui.utils import load_settings
 
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            # Use tabs instead of commas
             f.write("Slide\tSite Type\tCancer Subtype\n")
             f.write("slide1.svs\tPrimary\tUnknown\n")
             f.flush()
             temp_path = f.name
 
         try:
-            # Should fail because columns won't be parsed correctly
-            with pytest.raises(
-                ValueError,
-                match=r"Missing required column\(s\) in CSV file: .*Slide.*Site Type",
-            ):
-                load_settings(temp_path)
+            df = load_settings(temp_path)
+            assert list(df["Slide"]) == ["slide1.svs"]
+            assert list(df["Site Type"]) == ["Primary"]
         finally:
             Path(temp_path).unlink(missing_ok=True)
 
@@ -709,3 +705,67 @@ def test_validate_settings_gives_same_stem_slides_their_own_samples(
     )
     out = validate_settings(df, name_map, subtypes, reversed_map)
     assert list(out["Sample ID"]) == ["a", "a_2"]
+
+
+class TestSpreadsheetExports:
+    """Settings CSVs as spreadsheet programs write them (CLI and web UI)."""
+
+    HEADER = (
+        "Slide,Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config,Sample ID"
+    )
+
+    def _load(self, tmp_path, text, encoding="utf-8"):
+        from mosaic.settings import load_settings
+
+        path = tmp_path / "settings.csv"
+        path.write_text(text, encoding=encoding)
+        return load_settings(str(path))
+
+    def test_trailing_blank_rows_are_ignored(self, tmp_path):
+        df = self._load(
+            tmp_path,
+            f"{self.HEADER}\na.svs,Primary,Female,Lung,LUAD,Biopsy,\n,,,,,,\n,,,,,,\n",
+        )
+        assert list(df["Slide"]) == ["a.svs"]
+
+    def test_spaces_around_values_and_names_are_removed(self, tmp_path):
+        df = self._load(
+            tmp_path,
+            "Slide , Site Type,Sex,Tissue Site,Cancer Subtype,Segmentation Config,Sample ID\n"
+            " a.svs , Primary , Female , Lung , LUAD , Biopsy , P1 \n",
+        )
+        assert df.iloc[0].to_dict() == {
+            "Slide": "a.svs",
+            "Site Type": "Primary",
+            "Sex": "Female",
+            "Tissue Site": "Lung",
+            "Cancer Subtype": "LUAD",
+            "Segmentation Config": "Biopsy",
+            "Sample ID": "P1",
+        }
+
+    @pytest.mark.parametrize("sep", [";", "\t"])
+    def test_semicolon_and_tab_separated_files(self, tmp_path, sep):
+        text = (
+            self.HEADER.replace(",", sep)
+            + "\n"
+            + sep.join(["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P1"])
+            + "\n"
+        )
+        df = self._load(tmp_path, text)
+        assert list(df["Slide"]) == ["a.svs"] and list(df["Sex"]) == ["Female"]
+
+    def test_excel_utf8_byte_order_mark(self, tmp_path):
+        df = self._load(
+            tmp_path,
+            f"{self.HEADER}\r\na.svs,Primary,Female,Lung,LUAD,Biopsy,\r\n",
+            "utf-8-sig",
+        )
+        assert list(df["Slide"]) == ["a.svs"]
+
+    def test_numeric_sample_ids_stay_numbers(self, tmp_path):
+        df = self._load(
+            tmp_path,
+            f"{self.HEADER}\na.svs,Primary,Female,Lung,LUAD,Biopsy,0\nb.svs,Primary,Female,Lung,LUAD,Biopsy,0\n",
+        )
+        assert list(df["Sample ID"]) == [0, 0]

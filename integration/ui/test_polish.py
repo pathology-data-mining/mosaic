@@ -77,3 +77,6 @@ def test_help_explains_samples_and_the_settings_csv(ui):
     # stale claims that no longer match the app
     assert "Results appear progressively as each slide completes" not in help_text
     assert "Must be provided; empty = prompted at analysis" not in help_text
+    # H-optimus-0 is an image-only pathology model, not a vision-language one
+    assert "Vision-language" not in help_text
+    assert "Pathology foundation model" in help_text
