@@ -131,9 +131,7 @@ def load_all_models(
         FileNotFoundError: If model files are not found in data/ directory
         RuntimeError: If CUDA is requested but not available
     """
-    logger.info("=" * 80)
-    logger.info("BATCH PROCESSING: Loading models (this happens ONCE per batch)")
-    logger.info("=" * 80)
+    logger.info("Loading models (once; reused for every slide in this run)")
 
     # Use centralized GPU detection
     device = torch.device("cpu")
@@ -234,12 +232,9 @@ def load_all_models(
     logger.info("-" * 80)
     if use_gpu and torch.cuda.is_available():
         mem_allocated = torch.cuda.memory_allocated() / (1024**3)
-        logger.info(f"✓ All core models loaded to GPU")
-        logger.info(f"  Total GPU memory used: {mem_allocated:.2f} GB")
-        logger.info(f"  These models will be REUSED for all slides in this batch")
+        logger.info(f"✓ All core models loaded to GPU ({mem_allocated:.2f} GB)")
     else:
         logger.info("✓ All core models loaded to CPU")
-        logger.info("  These models will be REUSED for all slides in this batch")
     logger.info("-" * 80)
 
     # Create ModelCache
