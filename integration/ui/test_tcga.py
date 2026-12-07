@@ -98,8 +98,7 @@ def test_the_last_example_clicked_wins_while_a_fetch_is_running(ui):
     ui.tcga_mode()
     with ui.fakes.hold_fetches():
         ui.page.get_by_role("button", name=LUAD).first.click()
-        ui.settle(1_000)  # the first fetch is now running
-        assert ui.fakes.fetches == [LUAD]
+        ui.fakes.wait_for_fetch(LUAD)
         ui.page.get_by_role("button", name=BLCA).first.click()
         ui.settle(1_000)
     ui.wait_fetched(BLCA)
@@ -110,3 +109,25 @@ def test_the_last_example_clicked_wins_while_a_fetch_is_running(ui):
     assert ui.settings()["Cancer Subtype"] == "Bladder Urothelial Carcinoma (BLCA)"
     ui.analyze()
     assert all(r[0].startswith(BLCA) for r in ui.paladin_rows())
+
+
+def test_analyze_waits_for_the_last_clicked_example_to_arrive(ui):
+    """With a second example still fetching, Analyze must not run the first
+    slide (which later fetch results would then overwrite mid-run)."""
+    ui.tcga_mode()
+    with ui.fakes.hold_fetches(LUAD, BLCA) as release:
+        ui.page.get_by_role("button", name=LUAD).first.click()
+        ui.fakes.wait_for_fetch(LUAD)
+        ui.page.get_by_role("button", name=BLCA).first.click()
+        ui.settle(500)
+        release(LUAD)  # the first fetch lands; the BLCA one is still running
+        ui.wait_fetched(LUAD)
+        ui.fakes.wait_for_fetch(BLCA)
+
+        assert ui.id_box().input_value() == BLCA  # the box shows the last click
+        ui.analyze()
+        ui.wait_toast("is not the slide that was fetched")
+        assert ui.fakes.analysis.calls == []
+    ui.wait_fetched(BLCA)
+    ui.analyze()
+    assert [c["slide"].split(".")[0] for c in ui.fakes.analysis.calls] == [BLCA]

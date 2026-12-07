@@ -1100,7 +1100,12 @@ This tool is for research purposes only and not approved for clinical diagnosis.
         # easy to forget, leaving the previous slide to be analyzed.
         def fetch_tcga_example(example, seg_config, progress=gr.Progress()):
             _, (tcga_id,) = example
-            return fetch_tcga_slide(tcga_id, seg_config, progress)
+            _, *outputs = fetch_tcga_slide(tcga_id, seg_config, progress)
+            # Leave the ID box alone: the click already put this example's
+            # barcode there, and a later click may have replaced it since.
+            # Writing it back let an earlier fetch make its slide look
+            # current, so Analyze ran it while the last click was pending.
+            return gr.skip(), *outputs
 
         # The fetch reads the clicked example, not the ID box, and runs for the
         # last click: chained to the box with the default trigger_mode, a click

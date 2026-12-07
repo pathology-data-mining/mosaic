@@ -96,7 +96,7 @@ def ui(request, chromium, gradio_server, fakes):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     app = UI(page, gradio_server["url"], fakes)
-    app.open()
+    app.open(errors)
     yield app
     report = getattr(request.node, "rep_call", None)
     if report is not None and report.failed:
