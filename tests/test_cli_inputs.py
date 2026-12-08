@@ -644,3 +644,98 @@ def test_a_repeated_input_option_is_refused(option, capsys):
         build_parser().parse_args([option, "a", option, "b"])
     assert exc.value.code == 2
     assert "given more than once" in capsys.readouterr().err
+
+
+def test_a_slide_without_tissue_fails_the_single_slide_run(
+    tmp_path, capsys, log_messages
+):
+    _slide(tmp_path, "blank.svs")
+    with patch("mosaic.cli.runners.analyze_slide", return_value=(None, None, None)):
+        code, _ = _run(
+            [
+                "--slide-path",
+                str(tmp_path / "blank.svs"),
+                "--output-dir",
+                str(tmp_path / "o"),
+                "--cancer-subtype",
+                "LUAD",
+            ],
+            capsys,
+        )
+    assert code == 1
+    assert any("No tissue found" in m for m in log_messages)
+    assert not (tmp_path / "o" / "blank_paladin_results.csv").exists()
+
+
+def test_a_slide_without_tissue_fails_its_batch_sample(tmp_path, capsys, log_messages):
+    for name in ("blank.svs", "real.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "blank.svs,Primary,Female,Lung,LUAD,Biopsy,blank",
+            "real.svs,Primary,Female,Lung,LUAD,Biopsy,real",
+        ],
+    )
+
+    def analyze(slide_path, **kwargs):
+        if Path(slide_path).name == "blank.svs":
+            return None, None, None
+        return _results(subtype_given=True)
+
+    with patch("mosaic.cli.runners.analyze_slide", side_effect=analyze):
+        code, _ = _run(
+            ["--slide-csv", csv_path, "--output-dir", str(tmp_path / "o")], capsys
+        )
+    assert code == 1
+    assert any(
+        "1/2 samples succeeded" in m and "no tissue found in blank.svs" in m
+        for m in log_messages
+    )
+
+
+def test_skip_model_download_finds_cached_models_from_any_directory(
+    tmp_path, monkeypatch
+):
+    """It used to read data/ relative to the current directory."""
+    import mosaic.data_directory as data_directory
+    import mosaic.gradio_app as gradio_app
+
+    cache = tmp_path / "hf_snapshot"
+    cache.mkdir()
+    (cache / "paladin_model_map.csv").write_text(
+        "cancer_subtype,target,model\nLUAD,EGFR,x\n"
+    )
+    monkeypatch.chdir(tmp_path)  # no data/ here
+    monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
+    monkeypatch.delenv("MOSAIC_DATA_DIR", raising=False)
+    with patch("huggingface_hub.snapshot_download", return_value=str(cache)) as snap:
+        assert gradio_app._cached_model_data() == cache
+    assert snap.call_args.kwargs["local_files_only"] is True
+    assert data_directory.get_data_directory() == cache
+
+
+def test_skip_model_download_without_cached_models_is_a_clear_error(
+    tmp_path, monkeypatch, capsys
+):
+    import mosaic.data_directory as data_directory
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
+    monkeypatch.delenv("MOSAIC_DATA_DIR", raising=False)
+    _slide(tmp_path, "a.svs")
+    with patch("huggingface_hub.snapshot_download", side_effect=OSError("not cached")):
+        code, err = _run(
+            [
+                "--skip-model-download",
+                "--slide-path",
+                str(tmp_path / "a.svs"),
+                "--output-dir",
+                str(tmp_path / "o"),
+                "--cancer-subtype",
+                "LUAD",
+            ],
+            capsys,
+        )
+    assert code == 2
+    assert "--download-models-only" in err
