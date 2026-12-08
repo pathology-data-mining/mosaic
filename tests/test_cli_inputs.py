@@ -610,3 +610,37 @@ def test_unreadable_slide_message_reads_cleanly(tmp_path, monkeypatch):
     assert validation.slide_problem(path) == (
         f"{path}: is not a readable whole-slide image (TiffFileError: not a TIFF file)"
     )
+
+
+@pytest.mark.parametrize(
+    "argv, field, value",
+    [
+        (["--sex", "female"], "sex", "Female"),
+        (["--segmentation-config", "tcga"], "segmentation_config", "TCGA"),
+        (["--paladin-weights", "SUBTYPE"], "paladin_weights", "subtype"),
+        (["--site-type", "metastatic"], "site_type", "Metastatic"),
+    ],
+)
+def test_choice_options_accept_any_case(argv, field, value):
+    from mosaic.cli.args import build_parser
+
+    assert getattr(build_parser().parse_args(argv), field) == value
+
+
+def test_an_unknown_choice_is_still_refused(capsys):
+    from mosaic.cli.args import build_parser
+
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["--sex", "femme"])
+    assert exc.value.code == 2
+    assert "invalid choice: 'femme'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", ["--slide-path", "--slide-csv"])
+def test_a_repeated_input_option_is_refused(option, capsys):
+    from mosaic.cli.args import build_parser
+
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args([option, "a", option, "b"])
+    assert exc.value.code == 2
+    assert "given more than once" in capsys.readouterr().err

@@ -328,3 +328,42 @@ def fill_blank_sample_ids(settings_df: pd.DataFrame) -> pd.DataFrame:
     settings_df["Sample ID"] = settings_df["Sample ID"].astype(object)
     settings_df.loc[blank, "Sample ID"] = filled
     return settings_df
+
+
+def keep_settings_for_slides(
+    previous: pd.DataFrame | None, current: pd.DataFrame
+) -> pd.DataFrame:
+    """Settings for a changed list of slides: slides that were already listed
+    keep their row from ``previous`` (per-slide values and Sample ID); new
+    slides keep their row from ``current``, with a Sample ID that doesn't
+    collide with the kept ones. Same-named slides are matched in order (new
+    ones are appended); if one of several same-named slides was removed, those
+    slides all get their ``current`` rows, since the names can't tell which
+    remained.
+    """
+    if previous is None or len(previous) == 0 or "Slide" not in previous:
+        return current
+    from collections import Counter, defaultdict, deque
+
+    before = Counter(str(s) for s in previous["Slide"])
+    now = Counter(str(s) for s in current["Slide"])
+    earlier = defaultdict(deque)
+    for _, row in previous.iterrows():
+        name = str(row["Slide"])
+        # One of several same-named slides was removed: which rows belong to
+        # the ones left can't be told from the names, so don't guess.
+        if not (before[name] > 1 and now[name] < before[name]):
+            earlier[name].append(row)
+    rows, new = [], []
+    for i, row in current.reset_index(drop=True).iterrows():
+        kept = earlier[str(row["Slide"])]
+        if kept:
+            rows.append(kept.popleft().reindex(current.columns))
+        else:
+            row = row.copy()
+            if "Sample ID" in row:
+                row["Sample ID"] = ""
+            rows.append(row)
+            new.append(i)
+    merged = pd.DataFrame(rows, columns=current.columns).reset_index(drop=True)
+    return fill_blank_sample_ids(merged) if new and "Sample ID" in merged else merged

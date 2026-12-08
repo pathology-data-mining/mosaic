@@ -64,6 +64,33 @@ class _VersionAction(Action):
         parser.exit()
 
 
+def _any_case(options):
+    """An argparse type: ``value`` in any case, returned as spelled in
+    ``options`` (so ``choices`` still validates and shows the canonical form).
+    Unrecognised values are passed through for ``choices`` to reject."""
+    by_lower = {str(o).lower(): o for o in options}
+
+    def convert(value: str) -> str:
+        return by_lower.get(value.strip().lower(), value)
+
+    return convert
+
+
+class _Once(Action):
+    """Store an option's value, refusing a second one (argparse would keep
+    only the last, silently)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            hint = (
+                "to analyse several slides, list them in a --slide-csv"
+                if self.dest == "slide_path"
+                else "combine the slides into one CSV"
+            )
+            parser.error(f"{option_string} given more than once; {hint}")
+        setattr(namespace, self.dest, values)
+
+
 def _workers(value: str) -> int:
     number = int(value)
     if number < 0:
@@ -90,11 +117,13 @@ def build_parser() -> ArgumentParser:
     exclusive.add_argument(
         "--slide-path",
         type=str,
+        action=_Once,
         help="Analyse one slide (.svs, .tif or .tiff)",
     )
     exclusive.add_argument(
         "--slide-csv",
         type=str,
+        action=_Once,
         help=(
             "Analyse the slides listed in a settings CSV (see README); "
             "relative slide paths are resolved against the CSV's folder"
@@ -111,17 +140,20 @@ def build_parser() -> ArgumentParser:
     )
     single.add_argument(
         "--site-type",
-        type=str,
+        type=_any_case(["Primary", "Metastatic"]),
         choices=["Primary", "Metastatic"],
         default="Primary",
         help="Primary tumour or metastatic site",
     )
     single.add_argument(
         "--sex",
-        type=str,
+        type=_any_case(SEX_OPTIONS),
         choices=SEX_OPTIONS,
         default=None,
-        help="Patient sex; required when the cancer subtype is Unknown (Aeon uses it)",
+        help=(
+            "Patient sex (any case); required when the cancer subtype is "
+            "Unknown (Aeon uses it)"
+        ),
     )
     single.add_argument(
         "--tissue-site",
@@ -139,7 +171,7 @@ def build_parser() -> ArgumentParser:
     )
     single.add_argument(
         "--ihc-subtype",
-        type=str,
+        type=_any_case(IHC_SUBTYPES),
         choices=IHC_SUBTYPES,
         default="",
         help=(
@@ -149,7 +181,7 @@ def build_parser() -> ArgumentParser:
     )
     single.add_argument(
         "--segmentation-config",
-        type=str,
+        type=_any_case(["Biopsy", "Resection", "TCGA"]),
         choices=["Biopsy", "Resection", "TCGA"],
         default="Biopsy",
         help="Tissue segmentation preset",
@@ -158,6 +190,7 @@ def build_parser() -> ArgumentParser:
     run = parser.add_argument_group("analysis")
     run.add_argument(
         "--paladin-weights",
+        type=_any_case(PALADIN_WEIGHTS),
         choices=PALADIN_WEIGHTS,
         default=DEFAULT_PALADIN_WEIGHTS,
         help="Paladin biomarker weights: 'ats' (pan-cancer Paladin-ATS models; "

@@ -41,6 +41,7 @@ from mosaic.settings import (
     DEFAULT_PALADIN_WEIGHTS,
     PALADIN_WEIGHTS_LABELS,
     default_sample_ids,
+    keep_settings_for_slides,
 )
 from mosaic.slide_validation import slide_read_error
 from mosaic.tcga import (
@@ -1094,7 +1095,14 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_limit=TCGA_FETCH_CONCURRENCY,
             concurrency_id="tcga_fetch",
         )
-        fetch_event = fetch_button.click(**fetch_event_kwargs)
+        # The button and Enter in the ID box are one event, so a second
+        # request waits for the first and the last one wins (as separate
+        # events, a slow earlier fetch could land last and look current).
+        fetch_event = gr.on(
+            [fetch_button.click, tcga_id_input.submit],
+            **fetch_event_kwargs,
+            trigger_mode="always_last",
+        )
 
         # Clicking an example fetches it right away: a separate Fetch click was
         # easy to forget, leaving the previous slide to be analyzed.
@@ -1251,6 +1259,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 ihc_subtype_dropdown,
                 seg_config_dropdown,
                 settings_owner_state,
+                settings_input,
             ],
             outputs=[
                 settings_input,
@@ -1270,13 +1279,16 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             ihc_subtype,
             seg_config,
             settings_owner=None,
+            previous_settings=None,
         ):
-            """Handle file upload - regenerate settings table from scratch.
+            """Handle file upload - rebuild the settings table.
 
-            Settings that belong to another slide (a fetched TCGA slide's
-            pre-filled subtype, or a previous upload's) are reset to the
-            defaults; settings chosen on an empty form are kept. The previous
-            slide's results are cleared either way.
+            Slides added to or removed from the list keep the other slides'
+            rows (per-slide values, Sample IDs), and new slides get the
+            current dropdown values. Settings that belong to other slides
+            entirely (a fetched TCGA slide's pre-filled subtype, or an
+            unrelated upload) are reset to the defaults; settings chosen on an
+            empty form are kept. Results are cleared either way.
             """
             # has_ihc = "Breast" in cancer_subtype  # TODO: Enable when IHC dropdown is active
             owner = (
@@ -1284,7 +1296,18 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 if files
                 else None
             )
-            if settings_owner is not None and settings_owner != owner:
+            previous_slides = (
+                set(settings_owner[len("files:") :].split("|"))
+                if settings_owner and settings_owner.startswith("files:")
+                else set()
+            )
+            names = {Path(_file_path(f)).name for f in files or []}
+            continuing = bool(previous_slides & names)
+            if (
+                settings_owner is not None
+                and settings_owner != owner
+                and not continuing
+            ):
                 site_type, sex, tissue_site, cancer_subtype, seg_config = (
                     default_slide_settings()
                 )
@@ -1300,6 +1323,21 @@ This tool is for research purposes only and not approved for clinical diagnosis.
                 cancer_subtype,
                 seg_config,
             )
+            if continuing and isinstance(previous_settings, pd.DataFrame):
+                settings_df = keep_settings_for_slides(previous_settings, settings_df)
+                if len(settings_df) == 1:
+                    # One slide: the table is hidden and the dropdowns are its
+                    # settings, so show the kept row there.
+                    row = settings_df.iloc[0]
+                    site_type, sex, tissue_site, cancer_subtype, seg_config = (
+                        row["Site Type"],
+                        row["Sex"] or None,
+                        row["Tissue Site"],
+                        row["Cancer Subtype"],
+                        row["Segmentation Config"],
+                    )
+                    settings = (site_type, sex, tissue_site, cancer_subtype, seg_config)
+                    reset = (owner, *settings, *cleared_results())
             # if settings_df is not None:
             #     has_ihc = any("Breast" in cs for cs in settings_df["Cancer Subtype"])
             visible = files and len(files) > 1

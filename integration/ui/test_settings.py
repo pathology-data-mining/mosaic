@@ -123,3 +123,68 @@ def test_a_semicolon_separated_settings_csv_from_excel(ui, tmp_path):
     assert set(rows) == {"a.svs", "b.svs"}
     assert rows["a.svs"][2] == "Female" and rows["b.svs"][2] == "Male"
     assert rows["a.svs"][-1] == "pt 1, block A"
+
+
+def _three_slides_with_csv(ui, tmp_path):
+    ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"), ui.fakes.slide("c.svs"))
+    ui.upload_settings_csv(
+        write_settings_csv(
+            tmp_path,
+            [
+                ["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P1"],
+                ["b.svs", "Primary", "Male", "Lung", "LUAD", "Resection", "P1"],
+                ["c.svs", "Metastatic", "Female", "Lung", "LUAD", "Biopsy", "P2"],
+            ],
+        )
+    )
+    return {r[0]: r for r in ui.table("settings-table")}
+
+
+def test_removing_a_slide_keeps_the_others_settings(ui, tmp_path):
+    before = _three_slides_with_csv(ui, tmp_path)
+    # the list shows name and extension apart ("b", ".svs"); rows keep upload order
+    ui.page.locator("#slide-upload tbody tr").nth(1).locator("button").last.click()
+    ui.settle()
+    after = {r[0]: r for r in ui.table("settings-table")}
+    assert set(after) == {"a.svs", "c.svs"}
+    assert after["a.svs"] == before["a.svs"] and after["c.svs"] == before["c.svs"]
+
+
+def test_adding_a_slide_keeps_the_others_settings(ui, tmp_path):
+    before = _three_slides_with_csv(ui, tmp_path)
+    ui.upload(ui.fakes.slide("d.svs"))
+    after = {r[0]: r for r in ui.table("settings-table")}
+    assert set(after) == {"a.svs", "b.svs", "c.svs", "d.svs"}
+    for name in ("a.svs", "b.svs", "c.svs"):
+        assert after[name] == before[name]
+    assert after["d.svs"][-1] == "d"  # its own sample, not P1/P2
+
+
+def test_down_to_one_slide_its_settings_show_in_the_dropdowns(ui, tmp_path):
+    """With one slide the table is hidden and the dropdowns are its settings."""
+    ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
+    ui.upload_settings_csv(
+        write_settings_csv(
+            tmp_path,
+            [
+                ["a.svs", "Metastatic", "Male", "Lung", "LUAD", "Resection", "A"],
+                ["b.svs", "Primary", "Female", "Ovary", "Unknown", "Biopsy", "B"],
+            ],
+        )
+    )
+    ui.page.locator("#slide-upload tbody tr").nth(1).locator("button").last.click()
+    ui.settle()
+    assert ui.settings() == {
+        "Site Type": "Metastatic",
+        "Sex": "Male",
+        "Tissue Site": "Lung",
+        "Cancer Subtype": "Lung Adenocarcinoma (LUAD)",
+        "Segmentation Config": "Resection",
+    }
+    ui.analyze()
+    (call,) = ui.fakes.analysis.calls
+    assert (call["sex"], call["tissue_site"], call["seg_config"]) == (
+        "Male",
+        "Lung",
+        "Resection",
+    )
