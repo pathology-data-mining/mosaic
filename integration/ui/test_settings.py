@@ -105,3 +105,21 @@ def test_settings_that_do_not_match_the_slides_are_refused(ui, tmp_path):
     ui.analyze()
     ui.wait_toast("wrong.svs")
     assert ui.fakes.analysis.calls == []
+
+
+def test_a_semicolon_separated_settings_csv_from_excel(ui, tmp_path):
+    """European Excel writes semicolons (and a BOM); values may contain commas."""
+    ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
+    path = tmp_path / "settings.csv"
+    path.write_text(
+        "Slide;Site Type;Sex;Tissue Site;Cancer Subtype;Segmentation Config;Sample ID\n"
+        "a.svs;Primary;Female;Lung;LUAD;Biopsy;pt 1, block A\n"
+        "b.svs ;Primary;Male;Lung;LUAD;Biopsy;pt 1, block A\n"
+        ";;;;;;\n",
+        encoding="utf-8-sig",
+    )
+    ui.upload_settings_csv(str(path))
+    rows = {r[0]: r for r in ui.table("settings-table")}
+    assert set(rows) == {"a.svs", "b.svs"}
+    assert rows["a.svs"][2] == "Female" and rows["b.svs"][2] == "Male"
+    assert rows["a.svs"][-1] == "pt 1, block A"

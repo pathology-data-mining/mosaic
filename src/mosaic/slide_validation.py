@@ -31,5 +31,7 @@ def slide_read_error(path) -> str | None:
     except Exception as e:  # pylint: disable=broad-except
         # Readers append the offending bytes ("not a TIFF file b'not '");
         # they mean nothing to the person who uploaded the file.
-        reason = re.sub(r"\s*b(['\"]).*\1\s*$", "", str(e)) or type(e).__name__
+        reason = (
+            re.sub(r"\s+b(['\"])(?:\\.|(?!\1).)*\1\s*$", "", str(e)) or type(e).__name__
+        )
         return f"{path.name} is not a readable whole-slide image ({reason})"

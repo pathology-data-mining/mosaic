@@ -85,6 +85,28 @@ def get_tissue_sites() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _csv_separator(source) -> str:
+    """ "," unless the header line has no comma but a semicolon or a tab.
+
+    Decided from the header alone, before parsing: values may contain
+    commas (a file name, a decimal comma) in a semicolon- or tab-separated file.
+    """
+    if hasattr(source, "read"):
+        position = source.tell()
+        header = source.readline()
+        source.seek(position)
+    else:
+        with open(source, encoding="utf-8-sig", errors="replace") as f:
+            header = f.readline()
+    if isinstance(header, bytes):
+        header = header.decode("utf-8", errors="replace")
+    if "," not in header:
+        for sep in (";", "\t"):
+            if sep in header:
+                return sep
+    return ","
+
+
 def _read_settings_csv(source) -> pd.DataFrame:
     """Read a settings CSV as spreadsheet programs write them.
 
@@ -93,14 +115,7 @@ def _read_settings_csv(source) -> pd.DataFrame:
     - Spaces around column names and text values are removed.
     - Rows that are entirely blank (often left at the end) are dropped.
     """
-    settings_df = pd.read_csv(source, na_filter=False)
-    if len(settings_df.columns) == 1:
-        header = str(settings_df.columns[0])
-        sep = next((s for s in (";", "\t") if s in header), None)
-        if sep is not None:
-            if hasattr(source, "seek"):
-                source.seek(0)
-            settings_df = pd.read_csv(source, na_filter=False, sep=sep)
+    settings_df = pd.read_csv(source, na_filter=False, sep=_csv_separator(source))
     settings_df.columns = [str(c).strip() for c in settings_df.columns]
     if settings_df.empty:
         return settings_df

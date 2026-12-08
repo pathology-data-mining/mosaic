@@ -769,3 +769,35 @@ class TestSpreadsheetExports:
             f"{self.HEADER}\na.svs,Primary,Female,Lung,LUAD,Biopsy,0\nb.svs,Primary,Female,Lung,LUAD,Biopsy,0\n",
         )
         assert list(df["Sample ID"]) == [0, 0]
+
+    @pytest.mark.parametrize("sep", [";", "\t"])
+    def test_commas_inside_values_of_a_semicolon_or_tab_file(self, tmp_path, sep):
+        """The separator comes from the header, so a value with a comma (a
+        file name, a decimal comma) can't break the parse."""
+        rows = [
+            ["a.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P1"],
+            ["b,c.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "P,2"],
+        ]
+        text = "\n".join([self.HEADER.replace(",", sep), *(sep.join(r) for r in rows)])
+        df = self._load(tmp_path, text + "\n")
+        assert list(df["Slide"]) == ["a.svs", "b,c.svs"]
+        assert list(df["Sample ID"]) == ["P1", "P,2"]
+
+    def test_semicolon_file_with_byte_order_mark(self, tmp_path):
+        text = (
+            self.HEADER.replace(",", ";")
+            + "\na.svs;Primary;Female;Lung;LUAD;Biopsy;P1\n"
+        )
+        df = self._load(tmp_path, text, "utf-8-sig")
+        assert list(df["Slide"]) == ["a.svs"]
+
+    def test_file_objects_are_read_too(self):
+        import io
+
+        from mosaic.settings import load_settings
+
+        text = (
+            self.HEADER.replace(",", ";")
+            + "\na.svs;Primary;Female;Lung;LUAD;Biopsy;P1\n"
+        )
+        assert list(load_settings(io.StringIO(text))["Slide"]) == ["a.svs"]
