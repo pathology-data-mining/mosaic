@@ -175,7 +175,7 @@ execution, use `./mosaic-docker` and see [README-docker.md](README-docker.md).
 
 ##### Processing Options
 
-- `--slide-path PATH`: Path to a single slide (`.svs`, `.tif` or `.tiff`). Cannot be combined with `--slide-csv`
+- `--slide-path PATH`: Path to a single slide (`.svs`, `.tif` or `.tiff`). Cannot be combined with `--slide-csv` or given twice (list several slides in a `--slide-csv`)
 - `--slide-csv PATH`: CSV file with slide settings for batch processing (see [CSV File Format](#csv-file-format))
 - `--output-dir PATH`: Directory to save output results (required for CLI processing; created if needed). Existing result files with the same names are overwritten, with a warning listing them
 
@@ -186,7 +186,8 @@ Aeon must run, and an unusable `--output-dir` are all reported at once as
 
 ##### Single Slide Parameters
 
-These options apply when using `--slide-path` for single slide processing:
+These options apply when using `--slide-path` for single slide processing.
+Options with a fixed set of values (`--site-type`, `--sex`, `--segmentation-config`, `--paladin-weights`, `--ihc-subtype`) accept them in any case, e.g. `--sex female`.
 
 - `--site-type {Primary,Metastatic}`: Site type of the slide (default: `Primary`)
 - `--cancer-subtype SUBTYPE`: OncoTree code (e.g. `LUAD`) or subtype name, in any case (default: `Unknown`, which lets Aeon infer it). An unrecognised value is an error rather than being treated as `Unknown`

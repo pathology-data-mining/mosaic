@@ -328,3 +328,33 @@ def fill_blank_sample_ids(settings_df: pd.DataFrame) -> pd.DataFrame:
     settings_df["Sample ID"] = settings_df["Sample ID"].astype(object)
     settings_df.loc[blank, "Sample ID"] = filled
     return settings_df
+
+
+def keep_settings_for_slides(
+    previous: pd.DataFrame | None, current: pd.DataFrame
+) -> pd.DataFrame:
+    """Settings for a changed list of slides: slides that were already listed
+    keep their row from ``previous`` (per-slide values and Sample ID); new
+    slides keep their row from ``current``, with a Sample ID that doesn't
+    collide with the kept ones. Same-named slides are matched in order.
+    """
+    if previous is None or len(previous) == 0 or "Slide" not in previous:
+        return current
+    from collections import defaultdict, deque
+
+    earlier = defaultdict(deque)
+    for _, row in previous.iterrows():
+        earlier[str(row["Slide"])].append(row)
+    rows, new = [], []
+    for i, row in current.reset_index(drop=True).iterrows():
+        kept = earlier[str(row["Slide"])]
+        if kept:
+            rows.append(kept.popleft().reindex(current.columns))
+        else:
+            row = row.copy()
+            if "Sample ID" in row:
+                row["Sample ID"] = ""
+            rows.append(row)
+            new.append(i)
+    merged = pd.DataFrame(rows, columns=current.columns).reset_index(drop=True)
+    return fill_blank_sample_ids(merged) if new and "Sample ID" in merged else merged

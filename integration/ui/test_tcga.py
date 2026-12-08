@@ -165,3 +165,11 @@ def test_a_fetch_landing_after_clear_does_not_refill_the_form(ui):
         release(LUAD)
         ui.settle(3_000)
     assert ui.settings() == DEFAULT_SETTINGS
+
+
+def test_enter_in_the_id_box_fetches(ui):
+    ui.tcga_mode()
+    ui.id_box().fill(LUAD)
+    ui.id_box().press("Enter")
+    ui.wait_fetched(LUAD)
+    assert ui.fakes.fetches == [LUAD]

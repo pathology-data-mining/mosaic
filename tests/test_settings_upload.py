@@ -801,3 +801,69 @@ class TestSpreadsheetExports:
             + "\na.svs;Primary;Female;Lung;LUAD;Biopsy;P1\n"
         )
         assert list(load_settings(io.StringIO(text))["Slide"]) == ["a.svs"]
+
+
+class TestKeepSettingsForSlides:
+    """Adding or removing slides keeps the other slides' settings."""
+
+    COLS = [
+        "Slide",
+        "Site Type",
+        "Sex",
+        "Tissue Site",
+        "Cancer Subtype",
+        "Segmentation Config",
+        "Sample ID",
+    ]
+
+    def _df(self, rows):
+        return pd.DataFrame(rows, columns=self.COLS)
+
+    def test_rows_of_remaining_slides_are_kept_and_new_ones_get_fresh_ids(self):
+        from mosaic.settings import keep_settings_for_slides
+
+        previous = self._df(
+            [
+                ["a.svs", "Primary", "Female", "Ovary", "HGSOC", "Biopsy", "P1"],
+                ["b.svs", "Metastatic", "Male", "Lung", "LUAD", "Resection", "P1"],
+                ["c.svs", "Primary", "Female", "Breast", "IDC", "Biopsy", "c"],
+            ]
+        )
+        # b removed, d added; d's defaults came from the dropdowns
+        current = self._df(
+            [
+                ["a.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "a"],
+                ["c.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "c"],
+                ["d.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "c"],
+            ]
+        )
+        out = keep_settings_for_slides(previous, current)
+        assert out.iloc[0].tolist() == previous.iloc[0].tolist()
+        assert out.iloc[1].tolist() == previous.iloc[2].tolist()
+        assert out.iloc[2]["Slide"] == "d.svs" and out.iloc[2]["Sex"] == ""
+        # the new slide's ID doesn't join a kept sample by accident
+        assert out.iloc[2]["Sample ID"] == "d"
+
+    def test_same_named_slides_are_matched_in_order(self):
+        from mosaic.settings import keep_settings_for_slides
+
+        previous = self._df(
+            [
+                ["s.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "s"],
+                ["s.svs", "Primary", "Male", "Lung", "LUAD", "Biopsy", "s_2"],
+            ]
+        )
+        current = self._df(
+            [["s.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "s"]] * 3
+        )
+        out = keep_settings_for_slides(previous, current)
+        assert list(out["Sex"]) == ["Female", "Male", ""]
+        assert len(set(out["Sample ID"])) == 3
+
+    def test_nothing_to_keep(self):
+        from mosaic.settings import keep_settings_for_slides
+
+        current = self._df(
+            [["a.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "a"]]
+        )
+        assert keep_settings_for_slides(None, current) is current
