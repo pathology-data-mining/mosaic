@@ -258,7 +258,7 @@ def run_single_slide(
     cancer_subtypes: list,
     reversed_cancer_subtype_name_map: dict,
     settings: pd.DataFrame | None = None,
-) -> None:
+) -> bool:
     """Analyse the slide given with --slide-path.
 
     Args:
@@ -267,6 +267,9 @@ def run_single_slide(
         cancer_subtypes: List of valid OncoTree codes.
         reversed_cancer_subtype_name_map: Mapping from OncoTree code to display name.
         settings: Output of :func:`prepare_single`; checked here if omitted.
+
+    Returns:
+        False if no tissue was found (nothing written), else True.
 
     Raises:
         CliInputError: As :func:`prepare_single`.
@@ -300,6 +303,14 @@ def run_single_slide(
         num_workers=_num_workers(args),
         paladin_weights=args.paladin_weights,
     )
+    if slide_mask is None and aeon_results is None and paladin_results is None:
+        logger.error(
+            f"No tissue found in {args.slide_path}; no results were written "
+            "(check the slide, or try another --segmentation-config)"
+        )
+        # it describes outputs that don't exist
+        (output_dir / "run_metadata.json").unlink(missing_ok=True)
+        return False
 
     if slide_mask is not None:
         mask_path = output_dir / f"{slide_name}_mask.png"
@@ -323,6 +334,7 @@ def run_single_slide(
         _warn_failed_biomarkers(paladin_results)
     else:
         logger.warning(f"No Paladin biomarker results for {slide_name}")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +534,10 @@ def _analyze_one_slide(slide_list, args, cancer_subtype_name_map, model_cache):
         model_cache=model_cache,
         paladin_weights=args.paladin_weights,
     )
+    if slide_mask is None and aeon_results is None and paladin_results is None:
+        # analyze_slide returns nothing when segmentation finds no tissue;
+        # without this the sample wrote nothing yet counted as a success.
+        raise ValueError(f"no tissue found in {Path(str(slide_path)).name}")
     masks = [] if slide_mask is None else [(slide_mask, _mask_name(idx, slide_path))]
     return masks, aeon_results, paladin_results
 

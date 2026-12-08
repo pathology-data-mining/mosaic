@@ -9,10 +9,20 @@ This module tests the Mosaic CLI, including:
 """
 
 import pytest
+
 from unittest.mock import Mock, patch, MagicMock, call
 from pathlib import Path
 import pandas as pd
+
 from argparse import Namespace
+
+# What analyze_slide returns when it ran but there is nothing to save. A bare
+# (None, None, None) means no tissue was found, which fails the run.
+ANALYSIS_RAN = (
+    None,
+    None,
+    pd.DataFrame(columns=["Cancer Subtype", "Biomarker", "Prob. Present"]),
+)
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +59,7 @@ class TestArgumentParsing:
     def test_slide_path_routes_to_single_mode(self, mock_download, mock_analyze):
         """Test --slide-path routes to single-slide mode."""
         mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
-        mock_analyze.return_value = (None, None, None)
+        mock_analyze.return_value = ANALYSIS_RAN
 
         from mosaic.gradio_app import main
 
@@ -88,7 +98,7 @@ class TestArgumentParsing:
         )
         mock_load_settings.return_value = settings_df
         mock_normalize.return_value = (settings_df, [])
-        mock_analyze.return_value = (None, None, None)
+        mock_analyze.return_value = ANALYSIS_RAN
 
         mock_cache = Mock()
         mock_cache.cleanup = Mock()
@@ -132,7 +142,7 @@ class TestPaladinWeightsFlag:
         self, mock_download, mock_analyze, mock_mkdir, cli_args_single
     ):
         mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
-        mock_analyze.return_value = (None, None, None)
+        mock_analyze.return_value = ANALYSIS_RAN
         cli_args_single.paladin_weights = "subtype"
 
         with patch(
@@ -156,7 +166,7 @@ class TestSingleSlideMode:
     ):
         """Test analyze_slide called with correct parameters in single mode."""
         mock_download.return_value = ({"Unknown": "UNK"}, {"UNK": "Unknown"}, [])
-        mock_analyze.return_value = (None, None, None)
+        mock_analyze.return_value = ANALYSIS_RAN
 
         # Patch ArgumentParser to return our test args
         with patch(
@@ -228,7 +238,7 @@ class TestSingleSlideMode:
         with (
             patch("mosaic.cli.runners.Path.mkdir"),
             patch(
-                "mosaic.cli.runners.analyze_slide", return_value=(None, None, None)
+                "mosaic.cli.runners.analyze_slide", return_value=ANALYSIS_RAN
             ) as mock_analyze,
         ):
             with patch(
@@ -363,7 +373,7 @@ class TestBatchCsvMode:
                 "mosaic.cli.runners.normalize_settings", return_value=(settings_df, [])
             ),
             patch("mosaic.cli.runners.load_all_models", return_value=mock_cache),
-            patch("mosaic.cli.runners.analyze_slide", return_value=(None, None, None)),
+            patch("mosaic.cli.runners.analyze_slide", return_value=ANALYSIS_RAN),
         ):
             run_batch(
                 cli_args_batch,

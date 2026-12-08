@@ -19,6 +19,15 @@ import pytest
 from PIL import Image
 
 
+@pytest.fixture(autouse=True)
+def _repo_model_maps():
+    """--skip-model-download needs cached models; these tests mock the
+    analysis, so the repository's model maps are enough (CI has no models)."""
+    data = Path(__file__).resolve().parents[1] / "data"
+    with patch("mosaic.gradio_app._cached_model_data", return_value=data):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
