@@ -308,6 +308,8 @@ def run_single_slide(
             f"No tissue found in {args.slide_path}; no results were written "
             "(check the slide, or try another --segmentation-config)"
         )
+        # it describes outputs that don't exist
+        (output_dir / "run_metadata.json").unlink(missing_ok=True)
         return False
 
     if slide_mask is not None:

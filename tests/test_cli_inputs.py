@@ -665,6 +665,7 @@ def test_a_slide_without_tissue_fails_the_single_slide_run(
     assert code == 1
     assert any("No tissue found" in m for m in log_messages)
     assert not (tmp_path / "o" / "blank_paladin_results.csv").exists()
+    assert not (tmp_path / "o" / "run_metadata.json").exists()  # no orphan
 
 
 def test_a_slide_without_tissue_fails_its_batch_sample(tmp_path, capsys, log_messages):
@@ -706,9 +707,14 @@ def test_skip_model_download_finds_cached_models_from_any_directory(
     (cache / "paladin_model_map.csv").write_text(
         "cancer_subtype,target,model\nLUAD,EGFR,x\n"
     )
+    for name in ("ctranspath.pth", "aeon_model.pkl", "marker_classifier.pkl"):
+        (cache / name).write_bytes(b"model")
     monkeypatch.chdir(tmp_path)  # no data/ here
     monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
-    monkeypatch.delenv("MOSAIC_DATA_DIR", raising=False)
+    # setenv first, so the delete is undone even if the variable was unset
+    # (set_data_directory writes it)
+    monkeypatch.setenv("MOSAIC_DATA_DIR", "unset")
+    monkeypatch.delenv("MOSAIC_DATA_DIR")
     with patch("huggingface_hub.snapshot_download", return_value=str(cache)) as snap:
         assert gradio_app._cached_model_data() == cache
     assert snap.call_args.kwargs["local_files_only"] is True
@@ -722,7 +728,10 @@ def test_skip_model_download_without_cached_models_is_a_clear_error(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
-    monkeypatch.delenv("MOSAIC_DATA_DIR", raising=False)
+    # setenv first, so the delete is undone even if the variable was unset
+    # (set_data_directory writes it)
+    monkeypatch.setenv("MOSAIC_DATA_DIR", "unset")
+    monkeypatch.delenv("MOSAIC_DATA_DIR")
     _slide(tmp_path, "a.svs")
     with patch("huggingface_hub.snapshot_download", side_effect=OSError("not cached")):
         code, err = _run(
@@ -739,3 +748,39 @@ def test_skip_model_download_without_cached_models_is_a_clear_error(
         )
     assert code == 2
     assert "--download-models-only" in err
+
+
+def test_skip_model_download_ignores_a_csv_only_data_folder(tmp_path, monkeypatch):
+    """The Docker image ships only the CSVs in /app/data; the models are in
+    the Hugging Face cache."""
+    import mosaic.data_directory as data_directory
+    import mosaic.gradio_app as gradio_app
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "paladin_model_map.csv").write_text("cancer_subtype\nLUAD\n")
+    cache = tmp_path / "snapshot"
+    cache.mkdir()
+    for name in gradio_app._REQUIRED_MODEL_FILES:
+        (cache / name).write_text("x")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
+    monkeypatch.setenv("MOSAIC_DATA_DIR", "unset")
+    monkeypatch.delenv("MOSAIC_DATA_DIR")
+    with patch("huggingface_hub.snapshot_download", return_value=str(cache)):
+        assert gradio_app._cached_model_data() == cache
+
+
+def test_skip_model_download_refuses_a_metadata_only_snapshot(tmp_path, monkeypatch):
+    import mosaic.data_directory as data_directory
+    import mosaic.gradio_app as gradio_app
+
+    cache = tmp_path / "snapshot"
+    cache.mkdir()
+    (cache / "paladin_model_map.csv").write_text("cancer_subtype\nLUAD\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data_directory, "_MODEL_DATA_DIR", None)
+    monkeypatch.setenv("MOSAIC_DATA_DIR", "unset")
+    monkeypatch.delenv("MOSAIC_DATA_DIR")
+    with patch("huggingface_hub.snapshot_download", return_value=str(cache)):
+        with pytest.raises(gradio_app.ModelsNotCachedError, match="incomplete"):
+            gradio_app._cached_model_data()

@@ -85,17 +85,32 @@ class ModelsNotCachedError(RuntimeError):
     """--skip-model-download, but the model data isn't in the local cache."""
 
 
+# What --skip-model-download needs locally: the maps and the core models
+# (Paladin models are fetched per subtype from the same pinned snapshot).
+_REQUIRED_MODEL_FILES = (
+    "paladin_model_map.csv",
+    "ctranspath.pth",
+    "aeon_model.pkl",
+    "marker_classifier.pkl",
+)
+
+
+def _has_models(directory: Path) -> bool:
+    return all((directory / name).exists() for name in _REQUIRED_MODEL_FILES)
+
+
 def _cached_model_data() -> Path:
     """The model data directory, without touching the network.
 
     The configured (MOSAIC_DATA_DIR) or local ``data/`` directory if it holds
-    the model maps; otherwise the pinned model snapshot in the Hugging Face
+    the models (not just the maps: the Docker image ships only the CSVs in
+    /app/data); otherwise the pinned model snapshot in the Hugging Face
     cache, which then becomes the data directory. It used to be ``data/``
     relative to the current directory, so --skip-model-download failed
     anywhere but the repository root.
     """
     data_dir = Path(_lazy("get_data_directory")())
-    if (data_dir / "paladin_model_map.csv").exists():
+    if _has_models(data_dir):
         return data_dir
     from huggingface_hub import snapshot_download
 
@@ -116,10 +131,13 @@ def _cached_model_data() -> Path:
             f"({type(e).__name__}). Run 'mosaic --download-models-only' once, "
             "or drop --skip-model-download."
         ) from e
-    if not (cache_dir / "paladin_model_map.csv").exists():
+    # The web UI's metadata download leaves a snapshot with only the CSVs.
+    missing = [n for n in _REQUIRED_MODEL_FILES if not (cache_dir / n).exists()]
+    if missing:
         raise ModelsNotCachedError(
-            f"--skip-model-download: {cache_dir} has no paladin_model_map.csv; "
-            "run 'mosaic --download-models-only' once."
+            f"--skip-model-download: the cached models are incomplete (missing "
+            f"{', '.join(missing)}). Run 'mosaic --download-models-only' once, "
+            "or drop --skip-model-download."
         )
     set_data_directory(cache_dir)
     return cache_dir
