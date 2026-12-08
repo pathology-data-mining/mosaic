@@ -1361,6 +1361,16 @@ def _download_lock(file_uuid: str) -> threading.Lock:
         return _download_locks.setdefault(file_uuid, threading.Lock())
 
 
+# At most this many GDC downloads at once. The web UI also limits concurrent
+# fetch events (same setting), but a fetch the user abandons (switching to
+# Upload, Clear) is cancelled in Gradio while its download thread runs on,
+# freeing the event's slot; this cap still counts those downloads.
+MAX_CONCURRENT_DOWNLOADS = max(
+    1, int(os.environ.get("MOSAIC_TCGA_FETCH_CONCURRENCY", "4"))
+)
+_download_slots = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
+
+
 def fetch_slide_by_uuid(
     file_uuid: str,
     cache_dir: Path | None = None,
@@ -1398,7 +1408,8 @@ def fetch_slide_by_uuid(
         if cached_path:
             logger.info(f"Slide already cached: {cached_path}")
             return cached_path
-        return _download_slide(file_uuid, cache_dir, token, progress_callback)
+        with _download_slots:
+            return _download_slide(file_uuid, cache_dir, token, progress_callback)
 
 
 def _download_slide(

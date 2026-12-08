@@ -58,3 +58,36 @@ def test_delete_removes_only_the_selected_copy(gradio_server, same_named_slides)
     assert "Deleted" in _text(status)
     assert get_slide_path(LOCAL_DEBUG_USERNAME, second) is None
     assert get_slide_path(LOCAL_DEBUG_USERNAME, first).read_bytes() == b"first copy"
+
+
+def test_table_counts_each_slides_analyses(gradio_server, same_named_slides):
+    import uuid
+
+    import pandas as pd
+
+    from mosaic.user_results import delete_analysis_results, save_analysis_results
+
+    first, second = same_named_slides
+    saved = []
+    for slide_id in (first, first, second):
+        analysis_id = f"{uuid.uuid4()}_0"
+        save_analysis_results(
+            username=LOCAL_DEBUG_USERNAME,
+            analysis_id=analysis_id,
+            slide_id=slide_id,
+            slide_name="dup slide.svs",
+            settings={"cancer_subtype": "LUAD"},
+            aeon_results=None,
+            paladin_results=pd.DataFrame({"Biomarker": ["EGFR"]}),
+            slide_mask=None,
+        )
+        saved.append(analysis_id)
+    try:
+        client = Client(gradio_server["url"], verbose=False)
+        table = client.predict("", api_name="/load_files")[1]
+        rows = table.get("data", table) if isinstance(table, dict) else table
+        counts = {row[0]: row[4] for row in rows}
+        assert counts[first] == 2 and counts[second] == 1
+    finally:
+        for analysis_id in saved:
+            delete_analysis_results(LOCAL_DEBUG_USERNAME, analysis_id)

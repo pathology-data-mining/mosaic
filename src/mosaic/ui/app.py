@@ -376,7 +376,7 @@ slide3.tif,Metastatic,Male,Lung,LUAD,Biopsy,P2
 | `TCGA-86-8074-01Z-00-DX1` | Lung Adenocarcinoma (LUAD) |
 | `TCGA-AZ-4313-01Z-00-DX1` | Colon Adenocarcinoma (COAD) |
 | `TCGA-EJ-7123-01Z-00-DX1` | Prostate Adenocarcinoma (PRAD) |
-| `TCGA-G2-A2ES-01Z-00-DX1` | Bladder Cancer (BLCA) |
+| `TCGA-G2-A2ES-01Z-00-DX1` | Bladder Urothelial Carcinoma (BLCA) |
 | `TCGA-HU-A4GJ-01Z-00-DX1` | Stomach Adenocarcinoma (STAD) |
 | `TCGA-EY-A1GK-01Z-00-DX1` | Endometrial Carcinoma (UCEC) |
 
@@ -417,7 +417,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
 
 **Models Used:**
 - **[CTransPath](https://github.com/Xiyue-Wang/TransPath)**: Used for filtering marker tiles (not the main analysis model)
-- **[Optimus-0](https://huggingface.co/bioptimus/H-optimus-0)**: Vision-language foundation model (main feature extraction)
+- **[Optimus-0](https://huggingface.co/bioptimus/H-optimus-0)**: Pathology foundation model, image-only (main feature extraction)
 - **Aeon**: Cancer subtype classification
 - **Paladin**: Biomarker prediction
 
@@ -1094,7 +1094,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_limit=TCGA_FETCH_CONCURRENCY,
             concurrency_id="tcga_fetch",
         )
-        fetch_button.click(**fetch_event_kwargs)
+        fetch_event = fetch_button.click(**fetch_event_kwargs)
 
         # Clicking an example fetches it right away: a separate Fetch click was
         # easy to forget, leaving the previous slide to be analyzed.
@@ -1111,7 +1111,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
         # last click: chained to the box with the default trigger_mode, a click
         # during a running fetch was dropped, and that fetch then wrote its own
         # ID back into the box.
-        tcga_examples.dataset.click(
+        example_fetch_event = tcga_examples.dataset.click(
             **{
                 **fetch_event_kwargs,
                 "fn": fetch_tcga_example,
@@ -1119,6 +1119,16 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             },
             trigger_mode="always_last",
         )
+
+        # A fetch that lands after the user has moved on (switched to Upload,
+        # uploaded or picked slides, or cleared) would fill the form with the
+        # TCGA slide's settings, and Analyze would then run the user's own
+        # slides with them. Moving on cancels any fetch still in progress.
+        fetch_events = [fetch_event, example_fetch_event]
+        input_mode.change(None, cancels=fetch_events)
+        input_slides.upload(None, cancels=fetch_events)
+        existing_slides_dropdown.change(None, cancels=fetch_events)
+        clear_button.click(None, cancels=fetch_events)
 
         # Hidden textbox that carries the localStorage session ID into
         # every Gradio event handler that needs the visitor's identity.

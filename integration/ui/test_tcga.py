@@ -131,3 +131,37 @@ def test_analyze_waits_for_the_last_clicked_example_to_arrive(ui):
     ui.wait_fetched(BLCA)
     ui.analyze()
     assert [c["slide"].split(".")[0] for c in ui.fakes.analysis.calls] == [BLCA]
+
+
+def test_a_fetch_landing_after_switching_to_upload_does_not_take_over(ui):
+    """Start a fetch, switch to Upload and upload a slide before it lands:
+    the uploaded slide must keep its own settings, not the TCGA slide's."""
+    ui.tcga_mode()
+    with ui.fakes.hold_fetches(LUAD) as release:
+        ui.fetch(LUAD)
+        ui.fakes.wait_for_fetch(LUAD)
+        ui.upload_mode()
+        ui.upload(ui.fakes.slide("slideA.svs"))
+        ui.select("Sex", "Male")
+        mine = ui.settings()
+        release(LUAD)
+        ui.settle(3_000)
+    assert ui.settings() == mine
+    ui.analyze()
+    (call,) = ui.fakes.analysis.calls
+    assert call["slide"] == "slideA.svs"
+    assert call["sex"] == "Male" and call["cancer_subtype"] == "Unknown"
+
+
+def test_a_fetch_landing_after_clear_does_not_refill_the_form(ui):
+    from ui_support import DEFAULT_SETTINGS
+
+    ui.tcga_mode()
+    with ui.fakes.hold_fetches(LUAD) as release:
+        ui.fetch(LUAD)
+        ui.fakes.wait_for_fetch(LUAD)
+        ui.button("Clear").click()
+        ui.settle(1_000)
+        release(LUAD)
+        ui.settle(3_000)
+    assert ui.settings() == DEFAULT_SETTINGS

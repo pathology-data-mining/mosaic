@@ -198,6 +198,16 @@ _READ_TABLE_JS = """(elemId) => {
         .filter(r => r.some(c => c)) : [];
 }"""
 
+# The form's settings before anything is chosen.
+DEFAULT_SETTINGS = {
+    "Site Type": "Primary",
+    "Sex": "",
+    "Tissue Site": "Unknown",
+    "Cancer Subtype": "Unknown",
+    "Segmentation Config": "Biopsy",
+}
+
+
 SETTINGS = ("Site Type", "Sex", "Tissue Site", "Cancer Subtype", "Segmentation Config")
 
 

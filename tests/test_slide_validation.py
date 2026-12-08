@@ -67,3 +67,43 @@ def test_works_with_backends_without_level_count(tmp_path, monkeypatch):
     slide.write_bytes(b"x")
     monkeypatch.setattr(backend, "open_slide", lambda path: MinimalSlide())
     assert slide_read_error(slide) is None
+
+
+@pytest.mark.real_slide_check
+def test_reader_byte_dumps_are_left_out_of_the_reason(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from mosaic.slide_validation import slide_read_error
+
+    path = tmp_path / "fake.svs"
+    path.write_bytes(b"not a slide")
+
+    def open_slide(_):
+        raise ValueError("not a TIFF file b'not '")
+
+    module = types.ModuleType("mussel.utils.wsi_backend")
+    module.open_slide = open_slide
+    monkeypatch.setitem(sys.modules, "mussel.utils.wsi_backend", module)
+    assert slide_read_error(path) == (
+        "fake.svs is not a readable whole-slide image (not a TIFF file)"
+    )
+
+
+@pytest.mark.real_slide_check
+def test_quotes_in_a_real_message_are_kept(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from mosaic.slide_validation import slide_read_error
+
+    path = tmp_path / "x.svs"
+    path.write_bytes(b"x")
+
+    def open_slide(_):
+        raise ValueError("cannot open 'myslide_b' as 'tiff'")
+
+    module = types.ModuleType("mussel.utils.wsi_backend")
+    module.open_slide = open_slide
+    monkeypatch.setitem(sys.modules, "mussel.utils.wsi_backend", module)
+    assert slide_read_error(path).endswith("(cannot open 'myslide_b' as 'tiff')")
