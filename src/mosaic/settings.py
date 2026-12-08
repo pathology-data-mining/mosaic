@@ -336,15 +336,24 @@ def keep_settings_for_slides(
     """Settings for a changed list of slides: slides that were already listed
     keep their row from ``previous`` (per-slide values and Sample ID); new
     slides keep their row from ``current``, with a Sample ID that doesn't
-    collide with the kept ones. Same-named slides are matched in order.
+    collide with the kept ones. Same-named slides are matched in order (new
+    ones are appended); if one of several same-named slides was removed, those
+    slides all get their ``current`` rows, since the names can't tell which
+    remained.
     """
     if previous is None or len(previous) == 0 or "Slide" not in previous:
         return current
-    from collections import defaultdict, deque
+    from collections import Counter, defaultdict, deque
 
+    before = Counter(str(s) for s in previous["Slide"])
+    now = Counter(str(s) for s in current["Slide"])
     earlier = defaultdict(deque)
     for _, row in previous.iterrows():
-        earlier[str(row["Slide"])].append(row)
+        name = str(row["Slide"])
+        # One of several same-named slides was removed: which rows belong to
+        # the ones left can't be told from the names, so don't guess.
+        if not (before[name] > 1 and now[name] < before[name]):
+            earlier[name].append(row)
     rows, new = [], []
     for i, row in current.reset_index(drop=True).iterrows():
         kept = earlier[str(row["Slide"])]

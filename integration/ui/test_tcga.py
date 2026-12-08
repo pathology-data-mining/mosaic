@@ -173,3 +173,20 @@ def test_enter_in_the_id_box_fetches(ui):
     ui.id_box().press("Enter")
     ui.wait_fetched(LUAD)
     assert ui.fakes.fetches == [LUAD]
+
+
+def test_enter_after_a_slow_button_fetch_gets_the_last_slide(ui):
+    """The button and Enter are one event: the later request wins even when
+    the earlier fetch is the slow one."""
+    ui.tcga_mode()
+    with ui.fakes.hold_fetches(LUAD) as release:
+        ui.fetch(LUAD)
+        ui.fakes.wait_for_fetch(LUAD)
+        ui.id_box().fill(BLCA)
+        ui.id_box().press("Enter")
+        ui.settle(1_000)
+        release(LUAD)
+        ui.wait_fetched(BLCA)
+        ui.settle(2_000)
+    assert ui.id_box().input_value() == BLCA
+    assert ui.settings()["Cancer Subtype"] == "Bladder Urothelial Carcinoma (BLCA)"

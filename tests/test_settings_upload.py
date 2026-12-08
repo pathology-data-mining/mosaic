@@ -867,3 +867,25 @@ class TestKeepSettingsForSlides:
             [["a.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "a"]]
         )
         assert keep_settings_for_slides(None, current) is current
+
+    def test_removing_one_of_same_named_slides_does_not_guess(self):
+        """Which same-named slide remained can't be told from the name, so
+        those rows get fresh values rather than possibly the removed one's."""
+        from mosaic.settings import keep_settings_for_slides
+
+        previous = self._df(
+            [
+                ["s.svs", "Primary", "Female", "Lung", "LUAD", "Biopsy", "s"],
+                ["s.svs", "Primary", "Male", "Colon", "COAD", "Biopsy", "s_2"],
+                ["t.svs", "Primary", "Female", "Ovary", "HGSOC", "Biopsy", "T"],
+            ]
+        )
+        current = self._df(
+            [
+                ["s.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "s"],
+                ["t.svs", "Primary", "", "Unknown", "Unknown", "Biopsy", "t"],
+            ]
+        )
+        out = keep_settings_for_slides(previous, current)
+        assert out.iloc[0][["Sex", "Cancer Subtype"]].tolist() == ["", "Unknown"]
+        assert out.iloc[1].tolist() == previous.iloc[2].tolist()  # t kept

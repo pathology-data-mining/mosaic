@@ -1095,9 +1095,14 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             concurrency_limit=TCGA_FETCH_CONCURRENCY,
             concurrency_id="tcga_fetch",
         )
-        fetch_event = fetch_button.click(**fetch_event_kwargs)
-        # Enter in the ID box fetches too
-        submit_fetch_event = tcga_id_input.submit(**fetch_event_kwargs)
+        # The button and Enter in the ID box are one event, so a second
+        # request waits for the first and the last one wins (as separate
+        # events, a slow earlier fetch could land last and look current).
+        fetch_event = gr.on(
+            [fetch_button.click, tcga_id_input.submit],
+            **fetch_event_kwargs,
+            trigger_mode="always_last",
+        )
 
         # Clicking an example fetches it right away: a separate Fetch click was
         # easy to forget, leaving the previous slide to be analyzed.
@@ -1127,7 +1132,7 @@ This tool is for research purposes only and not approved for clinical diagnosis.
         # uploaded or picked slides, or cleared) would fill the form with the
         # TCGA slide's settings, and Analyze would then run the user's own
         # slides with them. Moving on cancels any fetch still in progress.
-        fetch_events = [fetch_event, submit_fetch_event, example_fetch_event]
+        fetch_events = [fetch_event, example_fetch_event]
         input_mode.change(None, cancels=fetch_events)
         input_slides.upload(None, cancels=fetch_events)
         existing_slides_dropdown.change(None, cancels=fetch_events)
@@ -1320,6 +1325,19 @@ This tool is for research purposes only and not approved for clinical diagnosis.
             )
             if continuing and isinstance(previous_settings, pd.DataFrame):
                 settings_df = keep_settings_for_slides(previous_settings, settings_df)
+                if len(settings_df) == 1:
+                    # One slide: the table is hidden and the dropdowns are its
+                    # settings, so show the kept row there.
+                    row = settings_df.iloc[0]
+                    site_type, sex, tissue_site, cancer_subtype, seg_config = (
+                        row["Site Type"],
+                        row["Sex"] or None,
+                        row["Tissue Site"],
+                        row["Cancer Subtype"],
+                        row["Segmentation Config"],
+                    )
+                    settings = (site_type, sex, tissue_site, cancer_subtype, seg_config)
+                    reset = (owner, *settings, *cleared_results())
             # if settings_df is not None:
             #     has_ihc = any("Breast" in cs for cs in settings_df["Cancer Subtype"])
             visible = files and len(files) > 1

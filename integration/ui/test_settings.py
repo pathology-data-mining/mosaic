@@ -158,3 +158,33 @@ def test_adding_a_slide_keeps_the_others_settings(ui, tmp_path):
     for name in ("a.svs", "b.svs", "c.svs"):
         assert after[name] == before[name]
     assert after["d.svs"][-1] == "d"  # its own sample, not P1/P2
+
+
+def test_down_to_one_slide_its_settings_show_in_the_dropdowns(ui, tmp_path):
+    """With one slide the table is hidden and the dropdowns are its settings."""
+    ui.upload(ui.fakes.slide("a.svs"), ui.fakes.slide("b.svs"))
+    ui.upload_settings_csv(
+        write_settings_csv(
+            tmp_path,
+            [
+                ["a.svs", "Metastatic", "Male", "Lung", "LUAD", "Resection", "A"],
+                ["b.svs", "Primary", "Female", "Ovary", "Unknown", "Biopsy", "B"],
+            ],
+        )
+    )
+    ui.page.locator("#slide-upload tbody tr").nth(1).locator("button").last.click()
+    ui.settle()
+    assert ui.settings() == {
+        "Site Type": "Metastatic",
+        "Sex": "Male",
+        "Tissue Site": "Lung",
+        "Cancer Subtype": "Lung Adenocarcinoma (LUAD)",
+        "Segmentation Config": "Resection",
+    }
+    ui.analyze()
+    (call,) = ui.fakes.analysis.calls
+    assert (call["sex"], call["tissue_site"], call["seg_config"]) == (
+        "Male",
+        "Lung",
+        "Resection",
+    )
