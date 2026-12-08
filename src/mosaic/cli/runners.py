@@ -457,6 +457,8 @@ def run_batch(
     aeon_tables = []  # (sample_id, table)
     paladin_tables = []
     failures = []  # (sample_id, reason)
+    finished = 0
+    interrupted = False
     try:
         for n, (sample_id, slide_list) in enumerate(groups.items(), start=1):
             logger.info(f"Sample {n}/{len(groups)}: {sample_id}")
@@ -494,11 +496,21 @@ def run_batch(
                 aeon_tables.append((sample_id, aeon_table))
             if paladin_table is not None:
                 paladin_tables.append(paladin_table)
+            finished += 1
+    except KeyboardInterrupt:
+        # Ctrl-C: keep what finished, including the combined files.
+        interrupted = True
     finally:
         logger.info("Cleaning up model cache")
         model_cache.cleanup()
 
     _save_combined_outputs(output_dir, aeon_tables, paladin_tables)
+    if interrupted:
+        logger.error(
+            f"Interrupted after {finished}/{len(groups)} samples; their files "
+            "and the combined files are in the output directory"
+        )
+        raise KeyboardInterrupt
 
     succeeded = len(groups) - len(failures)
     if failures:

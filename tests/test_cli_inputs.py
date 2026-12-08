@@ -784,3 +784,48 @@ def test_skip_model_download_refuses_a_metadata_only_snapshot(tmp_path, monkeypa
     with patch("huggingface_hub.snapshot_download", return_value=str(cache)):
         with pytest.raises(gradio_app.ModelsNotCachedError, match="incomplete"):
             gradio_app._cached_model_data()
+
+
+def test_ctrl_c_keeps_finished_samples_and_exits_130(tmp_path, capsys, log_messages):
+    out = tmp_path / "o"
+    for name in ("a.svs", "b.svs", "c.svs"):
+        _slide(tmp_path, name)
+    csv_path = _csv(
+        tmp_path,
+        [
+            "a.svs,Primary,Female,Lung,LUAD,Biopsy,A",
+            "b.svs,Primary,Female,Lung,LUAD,Biopsy,B",
+            "c.svs,Primary,Female,Lung,LUAD,Biopsy,C",
+        ],
+    )
+
+    def analyze(slide_path, **kwargs):
+        if Path(slide_path).name == "b.svs":
+            raise KeyboardInterrupt
+        return _results(subtype_given=True)
+
+    with patch("mosaic.cli.runners.analyze_slide", side_effect=analyze):
+        code, err = _run(["--slide-csv", csv_path, "--output-dir", str(out)], capsys)
+    assert code == 130
+    assert "interrupted" in err and "Traceback" not in err
+    assert (out / "A_paladin_results.csv").exists()
+    assert set(pd.read_csv(out / "combined_paladin_results.csv")["Slide"]) == {"A"}
+    assert not (out / "C_paladin_results.csv").exists()
+    assert any("Interrupted after 1/3 samples" in m for m in log_messages)
+
+
+def test_ctrl_c_during_a_single_slide_exits_130(tmp_path, capsys):
+    _slide(tmp_path, "a.svs")
+    with patch("mosaic.cli.runners.analyze_slide", side_effect=KeyboardInterrupt):
+        code, err = _run(
+            [
+                "--slide-path",
+                str(tmp_path / "a.svs"),
+                "--output-dir",
+                str(tmp_path / "o"),
+                "--cancer-subtype",
+                "LUAD",
+            ],
+            capsys,
+        )
+    assert code == 130 and "interrupted" in err
