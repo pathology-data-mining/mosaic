@@ -1021,6 +1021,26 @@ def run_inference_from_features(
     return aeon_results, paladin_results
 
 
+def _warn_user(message: str) -> None:
+    """Log a warning, and show it as a toast when running in a web-UI event.
+
+    Outside an event (the CLI) gr.Warning falls back to a Python
+    UserWarning, printed next to the log line as noise.
+    """
+    logger.warning(message)
+    try:
+        from gradio.context import LocalContext
+
+        in_event = (
+            LocalContext.blocks.get(None) is not None
+            and LocalContext.event_id.get(None) is not None
+        )
+    except Exception:  # pylint: disable=broad-except
+        in_event = True
+    if in_event:
+        gr.Warning(message)
+
+
 def analyze_slide(
     slide_path,
     seg_config,
@@ -1118,7 +1138,7 @@ def analyze_slide(
     ):
         polygon, _, coords, attrs = values
     else:
-        gr.Warning(f"No tissue detected in slide: {slide_path}")
+        _warn_user(f"No tissue detected in slide: {slide_path}")
         return None, None, None
     timings["segmentation"] = time_module.time() - seg_start_time
     logger.info(f"Tissue segmentation took {timings['segmentation']:.2f}s")

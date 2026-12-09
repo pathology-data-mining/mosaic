@@ -26,6 +26,14 @@ ANALYSIS_RAN = (
 
 
 @pytest.fixture(autouse=True)
+def _no_rename():
+    """These tests stub out writing (to_csv, Image.save); the writers' final
+    rename of the temporary file would then find nothing to rename."""
+    with patch("mosaic.cli.runners.os.replace"):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_model_download():
     """CLI runs download models after their inputs pass; never in unit tests."""
     with patch("mosaic.gradio_app.download_models") as mock:

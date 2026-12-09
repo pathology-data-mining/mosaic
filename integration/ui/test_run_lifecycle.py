@@ -86,3 +86,19 @@ def test_missing_sex_is_an_error_and_leaves_inputs_unlocked(ui):
 def test_unreadable_upload_is_rejected_with_a_reason(ui):
     ui.upload(ui.fakes.slide("unreadable.svs"))
     ui.wait_toast("not a readable slide")
+
+
+def test_a_slide_without_tissue_shows_a_warning(ui, monkeypatch):
+    """The analysis warns through gr.Warning only inside a web-UI event."""
+    import mosaic.ui.pipeline as pipeline
+    from mosaic.analysis import _warn_user
+
+    def no_tissue(slide_path, progress=None, **_):
+        _warn_user(f"No tissue detected in slide: {slide_path}")
+        return None, None, None
+
+    monkeypatch.setattr(pipeline, "analyze_slide", no_tissue)
+    ui.upload(ui.fakes.slide("blank.svs"))
+    ui.select("Sex", "Female")
+    ui.analyze()
+    ui.wait_toast("No tissue detected")

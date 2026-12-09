@@ -163,11 +163,13 @@ def _local_subtype_maps():
     return cancer_subtype_name_map, reversed_cancer_subtype_name_map, cancer_subtypes
 
 
-def main():
+def _main():
     """Entry point: parse arguments and dispatch to the correct mode."""
     parser = build_parser()
     args = parser.parse_args()
     cli_mode = bool(args.slide_path or args.slide_csv)
+    global _CLI_RUN  # pylint: disable=global-statement
+    _CLI_RUN = cli_mode
     if cli_mode:
         _quick_checks(parser, args)
 
@@ -216,6 +218,23 @@ def main():
             sys.exit(1)
     elif not _lazy("run_batch")(args, *maps, settings=settings):
         sys.exit(1)
+
+
+# Set by _main once argparse has read the command line (it accepts
+# abbreviations such as --slide-p, so scanning argv would miss them).
+_CLI_RUN = False
+
+
+def main():
+    """Entry point: parse arguments and dispatch to the correct mode."""
+    try:
+        _main()
+    except KeyboardInterrupt:
+        if not _CLI_RUN:
+            raise
+        # Ctrl-C ends a CLI run with the usual exit code, not a traceback.
+        sys.stderr.write("mosaic: interrupted\n")
+        sys.exit(130)
 
 
 if __name__ == "__main__":
