@@ -9,7 +9,11 @@ Each mode has two steps:
    finishes and carries on after a failed sample.
 """
 
+import contextlib
+import os
 import re
+import signal
+import threading
 from argparse import Namespace
 from pathlib import Path
 
@@ -143,6 +147,37 @@ def _warn_overwrites(output_dir: Path, names: list[str], remove=()) -> None:
 
 
 ERROR_LOG = "failed_samples.log"
+
+
+def _write_csv(table: pd.DataFrame, path: Path) -> None:
+    """Write a CSV via a temporary file, so an interrupted write can't leave
+    a truncated file that looks complete."""
+    part = path.with_name(path.name + ".part")
+    table.to_csv(part, index=False)
+    os.replace(part, path)
+
+
+def _write_png(image, path: Path) -> None:
+    part = path.with_name(path.name + ".part")
+    image.save(part, format="PNG")
+    os.replace(part, path)
+
+
+@contextlib.contextmanager
+def _deferred_interrupt():
+    """Hold off Ctrl-C while results are written or models are released,
+    then honour it. Only the main thread can handle signals."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    received = []
+    previous = signal.signal(signal.SIGINT, lambda *_: received.append(True))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if received:
+        raise KeyboardInterrupt
 
 
 def _log_failure(path: Path, sample_id: str, error: BaseException) -> None:
@@ -314,11 +349,11 @@ def run_single_slide(
 
     if slide_mask is not None:
         mask_path = output_dir / f"{slide_name}_mask.png"
-        slide_mask.save(mask_path)
+        _write_png(slide_mask, mask_path)
         logger.info(f"Saved slide mask to {mask_path}")
     if aeon_results is not None and _aeon_ran(row["Cancer Subtype"]):
         aeon_output_path = output_dir / f"{slide_name}_aeon_results.csv"
-        _aeon_table(aeon_results).to_csv(aeon_output_path, index=False)
+        _write_csv(_aeon_table(aeon_results), aeon_output_path)
         logger.info(f"Saved Aeon results to {aeon_output_path}")
     elif not _aeon_ran(row["Cancer Subtype"]):
         logger.info(
@@ -327,9 +362,7 @@ def run_single_slide(
         )
     if paladin_results is not None and len(paladin_results) > 0:
         paladin_output_path = output_dir / f"{slide_name}_paladin_results.csv"
-        _paladin_table(paladin_results, slide_name).to_csv(
-            paladin_output_path, index=False
-        )
+        _write_csv(_paladin_table(paladin_results, slide_name), paladin_output_path)
         logger.info(f"Saved Paladin results to {paladin_output_path}")
         _warn_failed_biomarkers(paladin_results)
     else:
@@ -484,27 +517,34 @@ def run_batch(
                 failures.append((sample_id, reason))
                 _free_memory_after_failure(model_cache)
                 continue
-            aeon_table, paladin_table = _save_sample_outputs(
-                output_dir,
-                sample_id,
-                slide_list[0][2]["Cancer Subtype"],
-                masks,
-                aeon_results,
-                paladin_results,
-            )
-            if aeon_table is not None:
-                aeon_tables.append((sample_id, aeon_table))
-            if paladin_table is not None:
-                paladin_tables.append(paladin_table)
-            finished += 1
+            # a Ctrl-C now waits until this sample's files are complete
+            with _deferred_interrupt():
+                aeon_table, paladin_table = _save_sample_outputs(
+                    output_dir,
+                    sample_id,
+                    slide_list[0][2]["Cancer Subtype"],
+                    masks,
+                    aeon_results,
+                    paladin_results,
+                )
+                if aeon_table is not None:
+                    aeon_tables.append((sample_id, aeon_table))
+                if paladin_table is not None:
+                    paladin_tables.append(paladin_table)
+                finished += 1
     except KeyboardInterrupt:
         # Ctrl-C: keep what finished, including the combined files.
         interrupted = True
     finally:
-        logger.info("Cleaning up model cache")
-        model_cache.cleanup()
+        try:
+            # a second Ctrl-C must not skip these or truncate a file
+            with _deferred_interrupt():
+                logger.info("Cleaning up model cache")
+                model_cache.cleanup()
+                _save_combined_outputs(output_dir, aeon_tables, paladin_tables)
+        except KeyboardInterrupt:
+            interrupted = True
 
-    _save_combined_outputs(output_dir, aeon_tables, paladin_tables)
     if interrupted:
         logger.error(
             f"Interrupted after {finished}/{len(groups)} samples; their files "
@@ -628,14 +668,14 @@ def _save_sample_outputs(
     name = _safe_name(sample_id)
     for slide_mask, mask_name in masks:
         mask_path = output_dir / mask_name
-        slide_mask.save(mask_path)
+        _write_png(slide_mask, mask_path)
         logger.info(f"Saved slide mask to {mask_path}")
 
     aeon_table = None
     if aeon_results is not None and _aeon_ran(cancer_subtype):
         aeon_table = _aeon_table(aeon_results)
         aeon_path = output_dir / f"{name}_aeon_results.csv"
-        aeon_table.to_csv(aeon_path, index=False)
+        _write_csv(aeon_table, aeon_path)
         logger.info(f"Saved Aeon results to {aeon_path}")
     elif not _aeon_ran(cancer_subtype):
         logger.info(
@@ -646,7 +686,7 @@ def _save_sample_outputs(
     if paladin_results is not None and len(paladin_results) > 0:
         paladin_table = _paladin_table(paladin_results, sample_id)
         paladin_path = output_dir / f"{name}_paladin_results.csv"
-        paladin_table.to_csv(paladin_path, index=False)
+        _write_csv(paladin_table, paladin_path)
         logger.info(f"Saved Paladin results to {paladin_path}")
         _warn_failed_biomarkers(paladin_table, sample_id)
     else:
@@ -667,10 +707,10 @@ def _save_combined_outputs(output_dir, aeon_tables, paladin_tables):
                 else combined.join(column, how="outer")
             )
         path = output_dir / "combined_aeon_results.csv"
-        combined.reset_index().to_csv(path, index=False)
+        _write_csv(combined.reset_index(), path)
         logger.info(f"Saved combined Aeon results to {path}")
 
     if paladin_tables:
         path = output_dir / "combined_paladin_results.csv"
-        pd.concat(paladin_tables, ignore_index=True).to_csv(path, index=False)
+        _write_csv(pd.concat(paladin_tables, ignore_index=True), path)
         logger.info(f"Saved combined Paladin results to {path}")

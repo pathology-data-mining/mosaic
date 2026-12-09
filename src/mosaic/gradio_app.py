@@ -168,6 +168,8 @@ def _main():
     parser = build_parser()
     args = parser.parse_args()
     cli_mode = bool(args.slide_path or args.slide_csv)
+    global _CLI_RUN  # pylint: disable=global-statement
+    _CLI_RUN = cli_mode
     if cli_mode:
         _quick_checks(parser, args)
 
@@ -218,15 +220,17 @@ def _main():
         sys.exit(1)
 
 
+# Set by _main once argparse has read the command line (it accepts
+# abbreviations such as --slide-p, so scanning argv would miss them).
+_CLI_RUN = False
+
+
 def main():
     """Entry point: parse arguments and dispatch to the correct mode."""
-    cli_mode = any(a in sys.argv for a in ("--slide-path", "--slide-csv")) or any(
-        a.startswith(("--slide-path=", "--slide-csv=")) for a in sys.argv
-    )
     try:
         _main()
     except KeyboardInterrupt:
-        if not cli_mode:
+        if not _CLI_RUN:
             raise
         # Ctrl-C ends a CLI run with the usual exit code, not a traceback.
         sys.stderr.write("mosaic: interrupted\n")
