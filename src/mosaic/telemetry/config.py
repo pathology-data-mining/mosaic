@@ -30,11 +30,11 @@ def _container_memory_gb() -> float | None:
     ):
         try:
             raw = Path(path).read_text().strip()
-        except OSError:
+            if raw == "max" or int(raw) >= 2**60:
+                return None
+            return int(raw) / 1024**3
+        except (OSError, ValueError):
             continue
-        if raw == "max" or int(raw) >= 2**60:
-            return None
-        return int(raw) / 1024**3
     return None
 
 

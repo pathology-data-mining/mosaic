@@ -78,6 +78,22 @@ def summarize_sessions(sessions: list, date: Optional[str] = None) -> list:
             or f"session-{len(by_start)}"
         )
         by_start.setdefault(start, []).append(event)
+
+    def parse(ts):
+        try:
+            return datetime.fromisoformat(str(ts).rstrip("Z"))
+        except ValueError:
+            return None
+
+    def last_seen(events):
+        times = [t for t in (parse(e.get("timestamp")) for e in events) if t]
+        return max(times) if times else None
+
+    # Containers are killed, not shut down, so "no app_shutdown event" alone
+    # marked every past session as running: running means active near the
+    # end of the loaded events too.
+    ends = [t for t in (last_seen(ev) for ev in by_start.values()) if t]
+    window_end = max(ends) if ends else None
     rows = []
     for start, events in sorted(by_start.items()):
         started_here = (
@@ -105,6 +121,11 @@ def summarize_sessions(sessions: list, date: Optional[str] = None) -> list:
                 "cost": uptime / 3600 * rate,
                 "running": not any(
                     e.get("event_type") == "app_shutdown" for e in events
+                )
+                and (
+                    window_end is None
+                    or last_seen(events) is None
+                    or (window_end - last_seen(events)).total_seconds() <= 15 * 60
                 ),
                 "started_here": started_here,
             }
@@ -588,7 +609,10 @@ def generate_html_report(
         )
         html.append("<h2>Cost Summary</h2>")
         html.append("<table>")
-        html.append(f"<tr><td>App sessions</td><td>{len(rows)}</td></tr>")
+        running = sum(r["running"] for r in rows)
+        html.append(
+            f"<tr><td>App sessions</td><td>{len(rows)} ({running} still running)</td></tr>"
+        )
         html.append(
             f"<tr><td>App starts (deploys or restarts)</td>"
             f"<td>{sum(r['started_here'] for r in rows)}</td></tr>"

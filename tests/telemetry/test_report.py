@@ -1358,3 +1358,36 @@ class TestReportAccuracy:
         assert "Stopped by the user or a time limit: 1" in report
         html = generate_html_report(tmp_path, date="2026-12-08")
         assert "<h2>Failures" not in html and "Stopped by the user" in html
+
+
+def test_a_killed_session_is_not_counted_as_running(tmp_path):
+    """Containers are killed, never shut down: only a session active near the
+    end of the window is still running."""
+    daily = tmp_path / "daily"
+    daily.mkdir()
+
+    def hb(start, ts, uptime_h):
+        return {
+            "event_type": "heartbeat",
+            "app_start_time": start,
+            "timestamp": ts,
+            "uptime_sec": uptime_h * 3600,
+            "analysis_time_sec": 0,
+            "analysis_count": 0,
+            "hourly_rate": 0.6,
+        }
+
+    old, new = "2026-12-07T10:00:00Z", "2026-12-08T13:00:00Z"
+    events = [
+        hb(old, "2026-12-08T00:05:00Z", 14.1),
+        hb(old, "2026-12-08T12:55:00Z", 26.9),  # killed by the deploy
+        hb(new, "2026-12-08T13:05:00Z", 0.1),
+        hb(new, "2026-12-08T23:55:00Z", 10.9),
+    ]
+    (daily / "session_2026-12-08.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n"
+    )
+    report = generate_text_report(tmp_path, date="2026-12-08")
+    assert "App sessions: 2 (1 still running)" in report
+    html = generate_html_report(tmp_path, date="2026-12-08")
+    assert "2 (1 still running)" in html

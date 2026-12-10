@@ -1038,7 +1038,9 @@ def analyze_slides(
             hf_username=user_info.username,
         )
 
-        tracker.upload_to_hf()
+        # In the background: the upload (and its merge with the repository's
+        # copy) shouldn't hold up the user's results.
+        threading.Thread(target=tracker.upload_to_hf, daemon=True).start()
         progress(0.99, desc="Analysis complete, wrapping up results")
 
     except (Exception, AnalysisStopped) as e:

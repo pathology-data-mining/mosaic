@@ -430,3 +430,38 @@ def test_upload_is_skipped_when_the_remote_copy_cannot_be_read(tmp_path, monkeyp
     monkeypatch.setattr("huggingface_hub.HfApi", lambda: api)
     assert storage.upload_to_hf_dataset("org/telemetry") is False
     api.upload_file.assert_not_called()
+
+
+def test_unchanged_files_are_not_merged_or_uploaded_again(tmp_path, monkeypatch):
+    """Earlier days' files stay local in a long-running app; re-merging and
+    re-uploading them on every heartbeat was wasted work."""
+    from unittest.mock import MagicMock
+
+    from mosaic.telemetry.storage import TelemetryStorage
+
+    storage = TelemetryStorage(tmp_path)
+    storage.write_event("usage", {"event_id": "a", "timestamp": "t1"})
+    downloads = []
+
+    class NotFound(Exception):
+        pass
+
+    NotFound.__name__ = "EntryNotFoundError"
+
+    def download(**kw):
+        downloads.append(kw)
+        raise NotFound()
+
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    api = MagicMock()
+    monkeypatch.setattr("huggingface_hub.HfApi", lambda: api)
+
+    assert storage.upload_to_hf_dataset("org/t") is True
+    assert storage.upload_to_hf_dataset("org/t") is False  # nothing changed
+    assert api.upload_file.call_count == 1 and len(downloads) == 1
+    # downloads go to a throwaway folder, not the (ever-growing) HF cache
+    assert downloads[0]["local_dir"] and downloads[0]["force_download"] is True
+
+    storage.write_event("usage", {"event_id": "b", "timestamp": "t2"})
+    assert storage.upload_to_hf_dataset("org/t") is True
+    assert api.upload_file.call_count == 2

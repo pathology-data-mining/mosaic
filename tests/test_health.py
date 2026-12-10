@@ -130,6 +130,7 @@ def test_cgroup_v1_fallback(tmp_path, monkeypatch):
     assert mem["container_anon_gb"] == 1.0
 
 
+@pytest.mark.real_telemetry
 def test_an_unhealthy_state_is_recorded_in_telemetry(monkeypatch):
     """The daily report shows it; otherwise only the Space logs did."""
     from unittest.mock import MagicMock
@@ -150,3 +151,20 @@ def test_an_unhealthy_state_is_recorded_in_telemetry(monkeypatch):
         error_message="CUDA unusable after RuntimeError: device-side assert",
         error_stage="health",
     )
+
+
+def test_health_tests_do_not_record_real_telemetry(monkeypatch):
+    """Without the real_telemetry marker, the recording is stubbed out."""
+    from unittest.mock import MagicMock
+
+    import mosaic.telemetry as telemetry
+    from mosaic import health
+
+    tracker = MagicMock()
+    monkeypatch.setattr(telemetry.TelemetryTracker, "get_instance", lambda: tracker)
+    health._reset_for_tests()
+    try:
+        health.mark_unhealthy("test")
+    finally:
+        health._reset_for_tests()
+    tracker.log_failure_event.assert_not_called()
