@@ -74,8 +74,11 @@ class TestTelemetryConfig:
             assert config.hourly_rate == 1.50
 
     def test_hourly_rate_default_hf_spaces(self):
-        """Test default hourly rate on HF Spaces."""
-        with patch.dict(os.environ, {"SPACE_ID": "test-space"}, clear=True):
+        """Test default hourly rate on HF Spaces (t4-small memory)."""
+        with (
+            patch.dict(os.environ, {"SPACE_ID": "test-space"}, clear=True),
+            patch("mosaic.telemetry.config._container_memory_gb", return_value=15.0),
+        ):
             config = TelemetryConfig()
             assert config.hourly_rate == 0.40
             assert config.is_hf_spaces is True
@@ -110,3 +113,30 @@ class TestTelemetryConfig:
         config = TelemetryConfig(base_dir="/custom/path")
         assert isinstance(config.base_dir, Path)
         assert config.base_dir == Path("/custom/path")
+
+
+class TestHourlyRateByHardware:
+    """On HF Spaces the default rate follows the T4 tier (by memory limit)."""
+
+    def _rate(self, monkeypatch, on_spaces, memory_gb, env=None):
+        from mosaic.telemetry import config
+
+        monkeypatch.delenv("MOSAIC_HOURLY_RATE", raising=False)
+        if env is not None:
+            monkeypatch.setenv("MOSAIC_HOURLY_RATE", env)
+        monkeypatch.setattr(config, "_detect_hf_spaces", lambda: on_spaces)
+        monkeypatch.setattr(config, "_container_memory_gb", lambda: memory_gb)
+        return config._get_default_hourly_rate()
+
+    def test_t4_medium(self, monkeypatch):
+        assert self._rate(monkeypatch, True, 30.0) == 0.60
+
+    def test_t4_small(self, monkeypatch):
+        assert self._rate(monkeypatch, True, 15.0) == 0.40
+
+    def test_unknown_memory_falls_back_to_t4_small(self, monkeypatch):
+        assert self._rate(monkeypatch, True, None) == 0.40
+
+    def test_env_override_and_off_spaces(self, monkeypatch):
+        assert self._rate(monkeypatch, True, 30.0, env="1.05") == 1.05
+        assert self._rate(monkeypatch, False, 30.0) == 0.0

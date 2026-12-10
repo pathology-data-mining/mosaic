@@ -128,3 +128,25 @@ def test_cgroup_v1_fallback(tmp_path, monkeypatch):
     assert mem["container_used_gb"] == 4.0
     assert "container_limit_gb" not in mem  # v1 "unlimited" is a huge number
     assert mem["container_anon_gb"] == 1.0
+
+
+def test_an_unhealthy_state_is_recorded_in_telemetry(monkeypatch):
+    """The daily report shows it; otherwise only the Space logs did."""
+    from unittest.mock import MagicMock
+
+    import mosaic.telemetry as telemetry
+    from mosaic import health
+
+    tracker = MagicMock()
+    monkeypatch.setattr(telemetry.TelemetryTracker, "get_instance", lambda: tracker)
+    health._reset_for_tests()
+    try:
+        health.mark_unhealthy("CUDA unusable after RuntimeError: device-side assert")
+        health.mark_unhealthy("again")  # only the first transition is recorded
+    finally:
+        health._reset_for_tests()
+    tracker.log_failure_event.assert_called_once_with(
+        error_type="AppUnhealthy",
+        error_message="CUDA unusable after RuntimeError: device-side assert",
+        error_stage="health",
+    )

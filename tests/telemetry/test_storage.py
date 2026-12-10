@@ -352,3 +352,81 @@ class TestHuggingFaceDownload:
 
         assert usage_target.exists()
         assert failure_target.exists()
+
+
+def test_upload_keeps_events_already_in_the_repository(tmp_path, monkeypatch):
+    """A new process (deploy/restart) starts with an empty local file; its
+    upload used to replace the day's file and erase earlier events."""
+    import json as _json
+    from unittest.mock import MagicMock
+
+    from mosaic.telemetry.storage import TelemetryStorage
+
+    storage = TelemetryStorage(tmp_path)
+    storage.write_event(
+        "usage", {"event_id": "new", "timestamp": "2026-12-08T22:00:00Z"}
+    )
+    local = next(storage.daily_dir.glob("usage_*.jsonl"))
+
+    remote = tmp_path / "remote.jsonl"
+    remote.write_text(
+        "\n".join(
+            _json.dumps(e)
+            for e in [
+                {"event_id": "early", "timestamp": "2026-12-08T09:00:00Z"},
+                {"event_id": "new", "timestamp": "2026-12-08T22:00:00Z"},
+            ]
+        )
+        + "\n"
+    )
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda **kw: str(remote))
+    api = MagicMock()
+    uploaded = {}
+    api.upload_file.side_effect = lambda **kw: uploaded.update(
+        content=Path(kw["path_or_fileobj"]).read_text()
+    )
+    monkeypatch.setattr("huggingface_hub.HfApi", lambda: api)
+
+    assert storage.upload_to_hf_dataset("org/telemetry") is True
+    ids = [_json.loads(line)["event_id"] for line in uploaded["content"].splitlines()]
+    assert ids == ["early", "new"]  # kept, no duplicate, time order
+
+
+def test_upload_of_a_new_file_needs_no_merge(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mosaic.telemetry.storage import TelemetryStorage
+
+    class EntryNotFoundError(Exception):
+        """Stands in for huggingface_hub's (mocked in unit tests)."""
+
+    storage = TelemetryStorage(tmp_path)
+    storage.write_event("usage", {"event_id": "a", "timestamp": "t"})
+
+    def not_found(**kw):
+        raise EntryNotFoundError("404")
+
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", not_found)
+    api = MagicMock()
+    monkeypatch.setattr("huggingface_hub.HfApi", lambda: api)
+    assert storage.upload_to_hf_dataset("org/telemetry") is True
+    api.upload_file.assert_called_once()
+
+
+def test_upload_is_skipped_when_the_remote_copy_cannot_be_read(tmp_path, monkeypatch):
+    """Uploading anyway could erase the day's earlier events."""
+    from unittest.mock import MagicMock
+
+    from mosaic.telemetry.storage import TelemetryStorage
+
+    storage = TelemetryStorage(tmp_path)
+    storage.write_event("usage", {"event_id": "a", "timestamp": "t"})
+
+    def timeout(**kw):
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", timeout)
+    api = MagicMock()
+    monkeypatch.setattr("huggingface_hub.HfApi", lambda: api)
+    assert storage.upload_to_hf_dataset("org/telemetry") is False
+    api.upload_file.assert_not_called()

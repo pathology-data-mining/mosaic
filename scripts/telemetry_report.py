@@ -56,6 +56,74 @@ from typing import Optional
 DEFAULT_HOURLY_RATE = 0.40
 
 
+def summarize_sessions(sessions: list, date: Optional[str] = None) -> list:
+    """Per app session, its uptime, analysis time, analyses and cost within
+    the loaded events (one day for --daily).
+
+    Session events carry counters cumulative since the app started. With a
+    ``date`` (one day's events), a session that started before that day
+    counts from its first event of the day (heartbeats are 5 minutes apart);
+    one that started that day, and every session without a ``date``, from
+    zero. Taking each session's latest cumulative counters
+    overstated long-running sessions, and ignoring running sessions on days
+    with a shutdown understated others.
+    """
+    by_start = {}
+    for event in sessions:
+        # events without a start time stand for a session of their own
+        start = (
+            event.get("app_start_time")
+            or event.get("event_id")
+            or event.get("timestamp")
+            or f"session-{len(by_start)}"
+        )
+        by_start.setdefault(start, []).append(event)
+    rows = []
+    for start, events in sorted(by_start.items()):
+        started_here = (
+            date is None
+            or str(start).startswith(date)
+            or any(e.get("event_type") == "app_start" for e in events)
+        )
+
+        def span(key):
+            values = [e.get(key) or 0 for e in events]
+            return max(values) - (0 if started_here else min(values))
+
+        rate = next(
+            (e["hourly_rate"] for e in reversed(events) if e.get("hourly_rate")),
+            DEFAULT_HOURLY_RATE,
+        )
+        uptime = span("uptime_sec")
+        rows.append(
+            {
+                "start": start,
+                "uptime_sec": uptime,
+                "analysis_sec": min(span("analysis_time_sec"), uptime),
+                "analysis_count": span("analysis_count"),
+                "hourly_rate": rate,
+                "cost": uptime / 3600 * rate,
+                "running": not any(
+                    e.get("event_type") == "app_shutdown" for e in events
+                ),
+                "started_here": started_here,
+            }
+        )
+    return rows
+
+
+# Analyses ended by the user (Cancel, closing the tab) or by the run/sample
+# time limits: reported apart from failures.
+STOPPED_ERROR_TYPES = {"AnalysisStopped"}
+
+
+def split_failures(failures: list) -> tuple:
+    """(real failures, analyses stopped by the user or a limit)."""
+    stopped = [f for f in failures if f.get("error_type") in STOPPED_ERROR_TYPES]
+    real = [f for f in failures if f.get("error_type") not in STOPPED_ERROR_TYPES]
+    return real, stopped
+
+
 def load_events(
     telemetry_dir: Path, event_type: str, date: Optional[str] = None
 ) -> list:
@@ -145,63 +213,39 @@ def generate_text_report(
     lines.append("")
 
     # Cost summary from session events
-    if sessions:
-        shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
-
-        # For running instances without shutdowns, use the latest heartbeat per session
-        if not shutdowns:
-            # Group heartbeats by app_start_time to identify unique sessions
-            heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-            if heartbeats:
-                # Get the latest heartbeat for each session (by app_start_time)
-                sessions_by_start = {}
-                for hb in heartbeats:
-                    start_time = hb.get("app_start_time")
-                    if start_time:
-                        if start_time not in sessions_by_start or hb.get(
-                            "uptime_sec", 0
-                        ) > sessions_by_start[start_time].get("uptime_sec", 0):
-                            sessions_by_start[start_time] = hb
-                shutdowns = list(sessions_by_start.values())
-
-        if shutdowns:
-            total_uptime_sec = sum(s.get("uptime_sec", 0) for s in shutdowns)
-            total_uptime_hrs = total_uptime_sec / 3600
-            total_analysis_sec = sum(s.get("analysis_time_sec", 0) for s in shutdowns)
-            total_analysis_hrs = total_analysis_sec / 3600
-            total_idle_hrs = total_uptime_hrs - total_analysis_hrs
-            # Use hourly_rate from data, fallback to DEFAULT if missing or zero
-            hourly_rate = shutdowns[0].get("hourly_rate") or DEFAULT_HOURLY_RATE
-            total_cost = total_uptime_hrs * hourly_rate
-            analysis_count = sum(s.get("analysis_count", 0) for s in shutdowns)
-
-            utilization = (
-                (total_analysis_hrs / total_uptime_hrs * 100)
-                if total_uptime_hrs > 0
-                else 0
-            )
-
-            # Check if these are from running instances (heartbeats) vs completed (shutdowns)
-            is_running = all(s.get("event_type") == "heartbeat" for s in shutdowns)
-            session_label = (
-                f"Running sessions: {len(shutdowns)}"
-                if is_running
-                else f"App sessions: {len(shutdowns)}"
-            )
-
-            lines.append("=== COST SUMMARY ===")
-            lines.append(session_label)
-            lines.append(f"Total uptime: {total_uptime_hrs:.2f} hours")
-            lines.append(
-                f"  - Active analysis: {total_analysis_hrs:.2f} hrs ({utilization:.1f}%)"
-            )
-            lines.append(
-                f"  - Idle time: {total_idle_hrs:.2f} hrs ({100-utilization:.1f}%)"
-            )
-            lines.append(f"Estimated cost: ${total_cost:.2f} (@ ${hourly_rate}/hr)")
-            if analysis_count > 0:
-                lines.append(f"Cost per analysis: ${total_cost / analysis_count:.2f}")
-            lines.append("")
+    rows = summarize_sessions(sessions, date) if sessions else []
+    if rows:
+        total_uptime_hrs = sum(r["uptime_sec"] for r in rows) / 3600
+        total_analysis_hrs = sum(r["analysis_sec"] for r in rows) / 3600
+        total_cost = sum(r["cost"] for r in rows)
+        analysis_count = sum(r["analysis_count"] for r in rows)
+        rates = sorted({r["hourly_rate"] for r in rows})
+        utilization = (
+            total_analysis_hrs / total_uptime_hrs * 100 if total_uptime_hrs else 0
+        )
+        lines.append("=== COST SUMMARY ===")
+        running = sum(r["running"] for r in rows)
+        lines.append(
+            f"Running sessions: {len(rows)}"
+            if running == len(rows)
+            else f"App sessions: {len(rows)} ({running} still running)"
+        )
+        lines.append(
+            f"App starts: {sum(r['started_here'] for r in rows)} (deploys or restarts)"
+        )
+        lines.append(f"Total uptime: {total_uptime_hrs:.2f} hours")
+        lines.append(
+            f"  - Active analysis: {total_analysis_hrs:.2f} hrs ({utilization:.1f}%)"
+        )
+        lines.append(
+            f"  - Idle time: {total_uptime_hrs - total_analysis_hrs:.2f} hrs "
+            f"({100 - utilization:.1f}%)"
+        )
+        rate_text = ", ".join(f"${r}/hr" for r in rates)
+        lines.append(f"Estimated cost: ${total_cost:.2f} (@ {rate_text})")
+        if analysis_count > 0:
+            lines.append(f"Cost per analysis: ${total_cost / analysis_count:.2f}")
+        lines.append("")
 
     # Usage summary
     if usage:
@@ -331,11 +375,12 @@ def generate_text_report(
             lines.append(f"Peak GPU memory: {peak_memory:.2f} GB")
         lines.append("")
 
-    # Failure summary
-    if failures:
-        lines.append(f"=== FAILURES ({len(failures)}) ===")
+    # Failure summary (analyses stopped by the user or a limit are not failures)
+    real_failures, stopped = split_failures(failures)
+    if real_failures:
+        lines.append(f"=== FAILURES ({len(real_failures)}) ===")
         error_counts = {}
-        for f in failures:
+        for f in real_failures:
             error_type = f.get("error_type", "Unknown")
             error_counts[error_type] = error_counts.get(error_type, 0) + 1
 
@@ -345,7 +390,7 @@ def generate_text_report(
         # Show recent failure messages
         lines.append("")
         lines.append("Recent failure messages:")
-        for f in failures[-5:]:
+        for f in real_failures[-5:]:
             msg = f.get("error_message", "")[:100]
             stage = f.get("error_stage", "unknown")
             lines.append(f"  [{stage}] {msg}")
@@ -353,61 +398,41 @@ def generate_text_report(
     else:
         lines.append("=== NO FAILURES ===")
         lines.append("")
+    if stopped:
+        lines.append(
+            f"Stopped by the user or a time limit: {len(stopped)} "
+            "(Cancel, closed tab, run/sample limits; not failures)"
+        )
+        for f in stopped[-3:]:
+            lines.append(f"  {f.get('error_message', '')[:100]}")
+        lines.append("")
 
     # Long format: detailed per-session breakdown
     if long and sessions:
         lines.append("=== DETAILED SESSION BREAKDOWN ===")
-        shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
-        heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-
-        # Group heartbeats by app_start_time for running sessions
-        all_sessions = []
-
-        if shutdowns:
-            all_sessions.extend(shutdowns)
-
-        if heartbeats:
-            sessions_by_start = {}
-            for hb in heartbeats:
-                start_time = hb.get("app_start_time")
-                if start_time:
-                    if start_time not in sessions_by_start or hb.get(
-                        "uptime_sec", 0
-                    ) > sessions_by_start[start_time].get("uptime_sec", 0):
-                        sessions_by_start[start_time] = hb
-            all_sessions.extend(sessions_by_start.values())
-
-        # Sort by timestamp
-        all_sessions.sort(key=lambda x: x.get("timestamp", x.get("app_start_time", "")))
-
-        for i, session in enumerate(all_sessions, 1):
-            is_running = session.get("event_type") == "heartbeat"
-            uptime_sec = session.get("uptime_sec", 0)
-            uptime_hrs = uptime_sec / 3600
-            analysis_sec = session.get("analysis_time_sec", 0)
-            analysis_hrs = analysis_sec / 3600
-            idle_hrs = uptime_hrs - analysis_hrs
-            analysis_count = session.get("analysis_count", 0)
-            hourly_rate = session.get("hourly_rate") or DEFAULT_HOURLY_RATE
-            cost = uptime_hrs * hourly_rate
+        for i, row in enumerate(summarize_sessions(sessions, date), 1):
+            uptime_hrs = row["uptime_sec"] / 3600
+            analysis_hrs = row["analysis_sec"] / 3600
             utilization = (analysis_hrs / uptime_hrs * 100) if uptime_hrs > 0 else 0
-
-            start_time = session.get(
-                "app_start_time", session.get("timestamp", "Unknown")
-            )
-            status = "Running" if is_running else "Completed"
-
+            status = "Running" if row["running"] else "Completed"
             lines.append(f"\nSession {i} [{status}]:")
-            lines.append(f"  Start time: {start_time}")
-            lines.append(f"  Uptime: {uptime_hrs:.2f} hrs ({uptime_sec} sec)")
+            lines.append(f"  Start time: {row['start']}")
+            lines.append(
+                f"  Uptime: {uptime_hrs:.2f} hrs ({round(row['uptime_sec'])} sec)"
+            )
             lines.append(
                 f"  Active analysis: {analysis_hrs:.2f} hrs ({utilization:.1f}%)"
             )
-            lines.append(f"  Idle time: {idle_hrs:.2f} hrs ({100-utilization:.1f}%)")
-            lines.append(f"  Analyses completed: {analysis_count}")
-            lines.append(f"  Cost: ${cost:.2f} (@ ${hourly_rate}/hr)")
-            if analysis_count > 0:
-                lines.append(f"  Cost per analysis: ${cost / analysis_count:.2f}")
+            lines.append(
+                f"  Idle time: {uptime_hrs - analysis_hrs:.2f} hrs "
+                f"({100 - utilization:.1f}%)"
+            )
+            lines.append(f"  Analyses completed: {row['analysis_count']}")
+            lines.append(f"  Cost: ${row['cost']:.2f} (@ ${row['hourly_rate']}/hr)")
+            if row["analysis_count"] > 0:
+                lines.append(
+                    f"  Cost per analysis: ${row['cost'] / row['analysis_count']:.2f}"
+                )
         lines.append("")
 
     # Long format: detailed analysis breakdown
@@ -549,63 +574,39 @@ def generate_html_report(
     html.append(f"<p>Generated: {datetime.utcnow().isoformat()}Z</p>")
 
     # Cost summary
-    if sessions:
-        shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
-
-        # For running instances without shutdowns, use the latest heartbeat per session
-        if not shutdowns:
-            heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-            if heartbeats:
-                sessions_by_start = {}
-                for hb in heartbeats:
-                    start_time = hb.get("app_start_time")
-                    if start_time:
-                        if start_time not in sessions_by_start or hb.get(
-                            "uptime_sec", 0
-                        ) > sessions_by_start[start_time].get("uptime_sec", 0):
-                            sessions_by_start[start_time] = hb
-                shutdowns = list(sessions_by_start.values())
-
-        if shutdowns:
-            total_uptime_sec = sum(s.get("uptime_sec", 0) for s in shutdowns)
-            total_uptime_hrs = total_uptime_sec / 3600
-            total_analysis_sec = sum(s.get("analysis_time_sec", 0) for s in shutdowns)
-            total_analysis_hrs = total_analysis_sec / 3600
-            hourly_rate = shutdowns[0].get("hourly_rate") or DEFAULT_HOURLY_RATE
-            total_cost = total_uptime_hrs * hourly_rate
-            analysis_count = sum(s.get("analysis_count", 0) for s in shutdowns)
-            utilization = (
-                (total_analysis_hrs / total_uptime_hrs * 100)
-                if total_uptime_hrs > 0
-                else 0
-            )
-
-            is_running = all(s.get("event_type") == "heartbeat" for s in shutdowns)
-            session_label = (
-                f"Running sessions: {len(shutdowns)}"
-                if is_running
-                else f"App sessions: {len(shutdowns)}"
-            )
-
-            html.append("<h2>Cost Summary</h2>")
-            html.append("<table>")
+    rows = summarize_sessions(sessions, date) if sessions else []
+    if rows:
+        total_uptime_hrs = sum(r["uptime_sec"] for r in rows) / 3600
+        total_analysis_hrs = sum(r["analysis_sec"] for r in rows) / 3600
+        total_cost = sum(r["cost"] for r in rows)
+        analysis_count = sum(r["analysis_count"] for r in rows)
+        rate_text = ", ".join(
+            f"${r}/hr" for r in sorted({r["hourly_rate"] for r in rows})
+        )
+        utilization = (
+            total_analysis_hrs / total_uptime_hrs * 100 if total_uptime_hrs else 0
+        )
+        html.append("<h2>Cost Summary</h2>")
+        html.append("<table>")
+        html.append(f"<tr><td>App sessions</td><td>{len(rows)}</td></tr>")
+        html.append(
+            f"<tr><td>App starts (deploys or restarts)</td>"
+            f"<td>{sum(r['started_here'] for r in rows)}</td></tr>"
+        )
+        html.append(
+            f"<tr><td>Total uptime</td><td>{total_uptime_hrs:.2f} hours</td></tr>"
+        )
+        html.append(
+            f"<tr><td>Active analysis time</td><td>{total_analysis_hrs:.2f} hours ({utilization:.1f}%)</td></tr>"
+        )
+        html.append(
+            f"<tr><td>Estimated cost</td><td class='cost'>${total_cost:.2f} (@ {rate_text})</td></tr>"
+        )
+        if analysis_count > 0:
             html.append(
-                f"<tr><td>{session_label.split(':')[0]}</td><td>{len(shutdowns)}</td></tr>"
+                f"<tr><td>Cost per analysis</td><td>${total_cost/analysis_count:.2f}</td></tr>"
             )
-            html.append(
-                f"<tr><td>Total uptime</td><td>{total_uptime_hrs:.2f} hours</td></tr>"
-            )
-            html.append(
-                f"<tr><td>Active analysis time</td><td>{total_analysis_hrs:.2f} hours ({utilization:.1f}%)</td></tr>"
-            )
-            html.append(
-                f"<tr><td>Estimated cost</td><td class='cost'>${total_cost:.2f}</td></tr>"
-            )
-            if analysis_count > 0:
-                html.append(
-                    f"<tr><td>Cost per analysis</td><td>${total_cost/analysis_count:.2f}</td></tr>"
-                )
-            html.append("</table>")
+        html.append("</table>")
 
     # Usage summary
     if usage:
@@ -688,75 +689,48 @@ def generate_html_report(
                 )
             html.append("</table>")
 
-    # Failures
-    if failures:
-        html.append(f"<h2>Failures ({len(failures)})</h2>")
+    # Failures (analyses stopped by the user or a limit are not failures)
+    real_failures, stopped = split_failures(failures)
+    if real_failures:
+        html.append(f"<h2>Failures ({len(real_failures)})</h2>")
         html.append("<table>")
         html.append("<tr><th>Error Type</th><th>Count</th></tr>")
         error_counts = {}
-        for f in failures:
+        for f in real_failures:
             error_type = f.get("error_type", "Unknown")
             error_counts[error_type] = error_counts.get(error_type, 0) + 1
         for error_type, count in sorted(error_counts.items(), key=lambda x: -x[1])[:10]:
             html.append(f"<tr><td>{error_type}</td><td>{count}</td></tr>")
         html.append("</table>")
+    if stopped:
+        html.append(
+            f"<p>Stopped by the user or a time limit: {len(stopped)} "
+            "(Cancel, closed tab, run/sample limits; not failures)</p>"
+        )
 
     # Long format: detailed session breakdown
     if long and sessions:
         html.append("<h2>Detailed Session Breakdown</h2>")
-        shutdowns = [s for s in sessions if s.get("event_type") == "app_shutdown"]
-        heartbeats = [s for s in sessions if s.get("event_type") == "heartbeat"]
-
-        all_sessions = []
-        if shutdowns:
-            all_sessions.extend(shutdowns)
-
-        if heartbeats:
-            sessions_by_start = {}
-            for hb in heartbeats:
-                start_time = hb.get("app_start_time")
-                if start_time:
-                    if start_time not in sessions_by_start or hb.get(
-                        "uptime_sec", 0
-                    ) > sessions_by_start[start_time].get("uptime_sec", 0):
-                        sessions_by_start[start_time] = hb
-            all_sessions.extend(sessions_by_start.values())
-
-        all_sessions.sort(key=lambda x: x.get("timestamp", x.get("app_start_time", "")))
-
         html.append("<table>")
         html.append(
             "<tr><th>#</th><th>Status</th><th>Start Time</th><th>Uptime</th><th>Active</th><th>Utilization</th><th>Analyses</th><th>Cost</th></tr>"
         )
-
-        for i, session in enumerate(all_sessions, 1):
-            is_running = session.get("event_type") == "heartbeat"
-            uptime_sec = session.get("uptime_sec", 0)
-            uptime_hrs = uptime_sec / 3600
-            analysis_sec = session.get("analysis_time_sec", 0)
-            analysis_hrs = analysis_sec / 3600
-            analysis_count = session.get("analysis_count", 0)
-            hourly_rate = session.get("hourly_rate") or DEFAULT_HOURLY_RATE
-            cost = uptime_hrs * hourly_rate
+        for i, row in enumerate(summarize_sessions(sessions, date), 1):
+            uptime_hrs = row["uptime_sec"] / 3600
+            analysis_hrs = row["analysis_sec"] / 3600
             utilization = (analysis_hrs / uptime_hrs * 100) if uptime_hrs > 0 else 0
-
-            start_time = session.get(
-                "app_start_time", session.get("timestamp", "Unknown")
-            )
-            status = "Running" if is_running else "Completed"
-            status_class = "success" if not is_running else ""
-
-            html.append(f"<tr>")
+            status = "Running" if row["running"] else "Completed"
+            status_class = "" if row["running"] else "success"
+            html.append("<tr>")
             html.append(f"<td>{i}</td>")
             html.append(f"<td class='{status_class}'>{status}</td>")
-            html.append(f"<td>{start_time}</td>")
+            html.append(f"<td>{row['start']}</td>")
             html.append(f"<td>{uptime_hrs:.2f}h</td>")
             html.append(f"<td>{analysis_hrs:.2f}h</td>")
             html.append(f"<td>{utilization:.1f}%</td>")
-            html.append(f"<td>{analysis_count}</td>")
-            html.append(f"<td class='cost'>${cost:.2f}</td>")
-            html.append(f"</tr>")
-
+            html.append(f"<td>{row['analysis_count']}</td>")
+            html.append(f"<td class='cost'>${row['cost']:.2f}</td>")
+            html.append("</tr>")
         html.append("</table>")
 
     # Long format: detailed analysis breakdown

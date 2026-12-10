@@ -133,6 +133,7 @@ class TelemetryStorage:
                 if jsonl_file.stat().st_size == 0:
                     continue
 
+                self._merge_remote_copy(repo_id, jsonl_file)
                 api.upload_file(
                     path_or_fileobj=str(jsonl_file),
                     path_in_repo=f"daily/{jsonl_file.name}",
@@ -145,6 +146,64 @@ class TelemetryStorage:
                 logger.warning(f"Failed to upload {jsonl_file.name}: {e}")
 
         return uploaded > 0
+
+    def _merge_remote_copy(self, repo_id: str, jsonl_file: Path) -> None:
+        """Add the repository's events for this file that the local copy
+        lacks, so the upload doesn't replace them.
+
+        Each upload replaces the whole remote file. A new app process (after a
+        deploy or restart, without persistent storage) starts with empty
+        local files, so its first upload used to erase every event uploaded
+        earlier that day. Events are matched by ``event_id`` (whole line if
+        absent) and kept in timestamp order.
+        """
+        from huggingface_hub import hf_hub_download
+
+        try:
+            remote = hf_hub_download(
+                repo_id=repo_id,
+                filename=f"daily/{jsonl_file.name}",
+                repo_type="dataset",
+                force_download=True,
+            )
+        except Exception as e:  # pylint: disable=broad-except
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if "EntryNotFound" in type(e).__name__ or status == 404:
+                return  # a new file: nothing to keep
+            # Anything else: don't upload (it could erase the remote events);
+            # the caller logs it and the next upload tries again.
+            raise
+
+        def key(line):
+            try:
+                return json.loads(line).get("event_id") or line
+            except ValueError:
+                return line
+
+        with open(remote, encoding="utf-8") as f:
+            remote_lines = [line.rstrip("\n") for line in f if line.strip()]
+        with self._lock:
+            with open(jsonl_file, encoding="utf-8") as f:
+                local_lines = [line.rstrip("\n") for line in f if line.strip()]
+            have = {key(line) for line in local_lines}
+            missing = [line for line in remote_lines if key(line) not in have]
+            if not missing:
+                return
+
+            def timestamp(line):
+                try:
+                    return json.loads(line).get("timestamp") or ""
+                except ValueError:
+                    return ""
+
+            merged = sorted(missing + local_lines, key=timestamp)
+            tmp = jsonl_file.with_name(jsonl_file.name + ".part")
+            tmp.write_text("\n".join(merged) + "\n", encoding="utf-8")
+            os.replace(tmp, jsonl_file)
+        logger.info(
+            f"Kept {len(missing)} earlier event(s) from the repository's "
+            f"{jsonl_file.name}"
+        )
 
     def get_all_files(self) -> list:
         """Get list of all telemetry files.

@@ -1286,3 +1286,75 @@ class TestLongFormat:
 
         assert "Success" in report_html
         assert "120.0s" in report_html
+
+
+class TestReportAccuracy:
+    """Uptime within the day, every session counted, stops are not failures."""
+
+    def _write(self, tmp_path, kind, date, events):
+        daily = tmp_path / "daily"
+        daily.mkdir(exist_ok=True)
+        with open(daily / f"{kind}_{date}.jsonl", "a", encoding="utf-8") as f:
+            for event in events:
+                f.write(json.dumps(event) + "\n")
+
+    def _hb(self, start, uptime_h, event_type="heartbeat", rate=0.6):
+        return {
+            "event_type": event_type,
+            "app_start_time": start,
+            "uptime_sec": uptime_h * 3600,
+            "analysis_time_sec": 0,
+            "analysis_count": 0,
+            "hourly_rate": rate,
+        }
+
+    def test_a_long_running_session_counts_only_the_days_hours(self, tmp_path):
+        """Up since 5 days ago: the day's report used to show 124 hours."""
+        start = "2026-12-03T00:00:00Z"
+        self._write(
+            tmp_path,
+            "session",
+            "2026-12-08",
+            [self._hb(start, 100), self._hb(start, 112), self._hb(start, 124)],
+        )
+        report = generate_text_report(tmp_path, date="2026-12-08")
+        assert "Total uptime: 24.00 hours" in report
+        assert "Estimated cost: $14.40 (@ $0.6/hr)" in report
+
+    def test_running_and_ended_sessions_are_both_counted(self, tmp_path):
+        """A deploy ends one session and starts another the same day."""
+        old, new = "2026-12-07T10:00:00Z", "2026-12-08T13:00:00Z"
+        self._write(
+            tmp_path,
+            "session",
+            "2026-12-08",
+            [
+                self._hb(old, 14),
+                self._hb(old, 27, "app_shutdown"),  # 13 h that day
+                self._hb(new, 0, "app_start"),
+                self._hb(new, 11),  # 11 h
+            ],
+        )
+        report = generate_text_report(tmp_path, date="2026-12-08")
+        assert "Total uptime: 24.00 hours" in report
+        assert "App starts: 1 (deploys or restarts)" in report
+        assert "App sessions: 2 (1 still running)" in report
+
+    def test_a_cancel_is_not_a_failure(self, tmp_path):
+        self._write(
+            tmp_path,
+            "failure",
+            "2026-12-08",
+            [
+                {
+                    "error_type": "AnalysisStopped",
+                    "error_message": "Analysis cancelled.",
+                    "error_stage": "analysis_pipeline",
+                }
+            ],
+        )
+        report = generate_text_report(tmp_path, date="2026-12-08")
+        assert "=== NO FAILURES ===" in report
+        assert "Stopped by the user or a time limit: 1" in report
+        html = generate_html_report(tmp_path, date="2026-12-08")
+        assert "<h2>Failures" not in html and "Stopped by the user" in html

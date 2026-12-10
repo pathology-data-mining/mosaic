@@ -16,17 +16,45 @@ def _detect_hf_spaces() -> bool:
     return bool(os.environ.get("SPACE_ID"))
 
 
+# HF Spaces T4 prices, USD/hour. The two tiers differ in memory (15 vs 30 GB),
+# which the container's memory limit shows.
+T4_SMALL_RATE = 0.40
+T4_MEDIUM_RATE = 0.60
+
+
+def _container_memory_gb() -> float | None:
+    """The container's memory limit (cgroup v2, else v1), or None."""
+    for path in (
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ):
+        try:
+            raw = Path(path).read_text().strip()
+        except OSError:
+            continue
+        if raw == "max" or int(raw) >= 2**60:
+            return None
+        return int(raw) / 1024**3
+    return None
+
+
 def _get_default_hourly_rate() -> float:
     """Get default hourly rate based on environment.
 
-    Returns $0.40/hr for HF Spaces (T4 small pricing), $0 otherwise.
+    MOSAIC_HOURLY_RATE if set; on HF Spaces the T4 tier's price, told apart
+    by the memory limit (t4-medium has 30 GB, t4-small 15 GB); $0 otherwise.
+    It used to be the t4-small price on any Space, understating t4-medium
+    costs by a third.
     """
     if env_rate := os.environ.get("MOSAIC_HOURLY_RATE"):
         try:
             return float(env_rate)
         except ValueError:
             pass
-    return 0.40 if _detect_hf_spaces() else 0.0
+    if not _detect_hf_spaces():
+        return 0.0
+    memory_gb = _container_memory_gb()
+    return T4_MEDIUM_RATE if memory_gb and memory_gb > 20 else T4_SMALL_RATE
 
 
 def _get_telemetry_directory() -> Path:
