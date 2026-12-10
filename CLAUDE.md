@@ -1001,7 +1001,7 @@ match the deployed commit.
 **Monitoring:** `scripts/hf_space_e2e.py` (`make e2e-hf-space`) drives the live
 Space with Playwright through a full analysis of a public TCGA slide; `scripts/hf_space_e2e_agent.sh`
 with `scripts/hf_space_e2e_agent_prompt.md` runs it on a schedule through Claude
-Code and files/updates a Jira issue on failure.
+Code and files/updates a Jira issue on failure. `scripts/hf_space_probe.py` runs from cron every ~10 minutes: it checks the Space stage, `/healthz` and the age of the latest e2e report, and emails only on a state change (alert after 3 failed runs in a row, recovery, new deploy).
 
 ---
 

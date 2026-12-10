@@ -321,6 +321,24 @@ headless Chromium needs. The image is built once to
 change `hf_space_e2e.def`, bump the image file name in the wrapper so a new
 image is built.
 
+### hf_space_probe.py
+
+Lightweight probe of the Space, meant to run from cron every ~10 minutes alongside the
+3-day e2e check. Standard library only (no browser), so it can run on a login node.
+It checks the HF runtime stage, `/healthz` (reachable, `status`, age of the oldest GPU
+job), and the age of the newest e2e report. It emails on a state change only: a
+problem seen on `--confirm` (3) runs in a row, its recovery, and a newly deployed
+commit. State is kept in `~/.cache/mosaic-hf-probe/state.json`.
+
+```bash
+# crontab (the SSL_CERT_FILE export is needed if your login shell sets it)
+*/10 * * * * export SSL_CERT_FILE=/etc/ssl/certs/public.crt; . ~/.hf_cred.env && \
+    /path/to/python scripts/hf_space_probe.py --email you@mskcc.org --from you@mskcc.org \
+    --e2e-dir /path/to/mosaic/hf_e2e_out >> logs/hf_probe_cron.log 2>&1
+```
+
+Use a real MSK address for `--from`; the mskcc.org lists drop mail from made-up senders.
+
 ## Test Samples Format
 
 The test samples JSON file should have this format:
