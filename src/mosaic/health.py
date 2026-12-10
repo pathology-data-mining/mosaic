@@ -41,6 +41,24 @@ def mark_unhealthy(reason: str) -> None:
             return
         _state.update(healthy=False, reason=reason, since=time.time())
     logger.error(f"Mosaic is unhealthy: {reason}")
+    _record_in_telemetry(reason)
+
+
+def _record_in_telemetry(reason: str) -> None:
+    """Record the unhealthy state as a telemetry failure, so the daily report
+    shows it (the supervisor's restart is otherwise only in the Space logs).
+    Best effort: the event is written locally now and uploaded in the
+    background, before a restart if there is time."""
+    try:
+        from mosaic.telemetry import TelemetryTracker
+
+        tracker = TelemetryTracker.get_instance()
+        tracker.log_failure_event(
+            error_type="AppUnhealthy", error_message=reason, error_stage="health"
+        )
+        threading.Thread(target=tracker.upload_to_hf, daemon=True).start()
+    except Exception as e:  # pylint: disable=broad-except
+        logger.warning(f"Could not record the unhealthy state in telemetry: {e}")
 
 
 def request_restart(delay_sec: float = RESTART_DELAY_SEC) -> None:

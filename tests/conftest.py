@@ -132,3 +132,17 @@ def _reset_health_after_test():
     except Exception:  # pylint: disable=broad-except
         return
     health._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _no_unhealthy_telemetry(request, monkeypatch):
+    """mark_unhealthy records a telemetry event and uploads it; tests that
+    exercise the health checks must not write (or upload) real events.
+    Tests of the recording itself opt out with ``@pytest.mark.real_telemetry``."""
+    if request.node.get_closest_marker("real_telemetry"):
+        return
+    try:
+        import mosaic.health as health
+    except Exception:  # pylint: disable=broad-except
+        return
+    monkeypatch.setattr(health, "_record_in_telemetry", lambda reason: None)

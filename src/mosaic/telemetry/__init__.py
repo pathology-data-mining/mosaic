@@ -30,7 +30,8 @@ Environment Variables:
     MOSAIC_TELEMETRY_ENABLED: Enable/disable telemetry (default: true)
     MOSAIC_TELEMETRY_DIR: Override storage directory
     MOSAIC_TELEMETRY_HF_REPO: HF Dataset repo for uploads
-    MOSAIC_HOURLY_RATE: Hourly cost rate (default: $0.40 on HF Spaces, $0 otherwise)
+    MOSAIC_HOURLY_RATE: Hourly cost rate (default on HF Spaces: the T4 tier's price,
+        $0.60 t4-medium or $0.40 t4-small, from the memory limit; $0 otherwise)
     MOSAIC_IDLE_TIMEOUT_MIN: HF Spaces idle timeout in minutes (default: 30)
 """
 
