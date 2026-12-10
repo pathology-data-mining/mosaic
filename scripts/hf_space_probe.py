@@ -57,6 +57,32 @@ def _get_json(url, token=None, timeout=20):
         return response.status, json.loads(response.read() or b"null")
 
 
+def _evaluate_health(health, args, problems, facts):
+    """Problems from a /healthz body (it answers 503 when unhealthy)."""
+    if not isinstance(health, dict):
+        problems["healthz"] = "/healthz returned an unexpected body"
+        return
+    facts["commit"] = (health.get("mosaic_commit") or "")[:7]
+    if health.get("status") != "ok":
+        reason = health.get("reason") or "no reason given"
+        problems["unhealthy"] = f"/healthz reports unhealthy: {reason}"
+    gpu = health.get("gpu") if isinstance(health.get("gpu"), dict) else {}
+    oldest = max(
+        (
+            job.get("age_sec", 0)
+            for job in gpu.get("running", [])
+            if isinstance(job, dict)
+        ),
+        default=0,
+    )
+    facts["oldest_job_min"] = round(oldest / 60)
+    if oldest > args.max_job_minutes * 60:
+        problems["long_job"] = (
+            f"A GPU analysis has run for {round(oldest / 60)} min "
+            f"(limit {args.max_job_minutes}); {gpu.get('waiting', 0)} waiting"
+        )
+
+
 def check(args, token, now=None):
     """Return (problems, facts): problems maps a key to a message."""
     now = now or time.time()
@@ -64,38 +90,45 @@ def check(args, token, now=None):
 
     try:
         _, runtime = _get_json(f"{HF_API}/{args.space}/runtime", token)
+        runtime = runtime if isinstance(runtime, dict) else {}
         stage = runtime.get("stage")
         facts["stage"] = stage
         facts["space_sha"] = runtime.get("sha")
+        # One key for "down" (error, or stuck starting) so a crash loop
+        # (error -> starting -> error) is one problem, not two that reset.
         if stage in FATAL_STAGES:
             detail = runtime.get("errorMessage") or ""
-            problems["stage"] = f"Space stage is {stage}. {detail}".strip()
+            problems["space_down"] = f"Space stage is {stage}. {detail}".strip()
         elif stage in STARTING_STAGES:
-            # Normal during a deploy; --confirm runs in a row means stuck.
-            problems["starting"] = f"Space has been {stage} for a while"
+            # Normal during a deploy; only reported if it persists.
+            problems["space_down"] = f"Space has been {stage} for a while"
+    except urllib.error.HTTPError as e:
+        hint = " (HF_TOKEN missing or expired?)" if e.code in (401, 403) else ""
+        problems["hf_api"] = f"HF Space API returned HTTP {e.code}{hint}"
     except (urllib.error.URLError, OSError, ValueError) as e:
         problems["hf_api"] = f"HF Space API unreachable: {e}"
 
     try:
-        status, health = _get_json(f"{args.url}/healthz", timeout=30)
-        facts["commit"] = (health.get("mosaic_commit") or "")[:7]
-        if health.get("status") != "ok":
-            reason = health.get("reason") or "no reason given"
-            problems["unhealthy"] = f"/healthz reports unhealthy: {reason}"
-        gpu = health.get("gpu") or {}
-        oldest = max(
-            (job.get("age_sec", 0) for job in gpu.get("running", [])), default=0
-        )
-        facts["oldest_job_min"] = round(oldest / 60)
-        if oldest > args.max_job_minutes * 60:
-            problems["long_job"] = (
-                f"A GPU analysis has run for {round(oldest / 60)} min "
-                f"(limit {args.max_job_minutes}); {gpu.get('waiting', 0)} waiting"
-            )
+        _, health = _get_json(f"{args.url}/healthz", timeout=30)
+        _evaluate_health(health, args, problems, facts)
     except urllib.error.HTTPError as e:
-        problems["healthz"] = f"/healthz returned HTTP {e.code}"
+        # An unhealthy app answers 503 with its reason in the JSON body.
+        try:
+            body = json.loads(e.read() or b"null")
+        except (ValueError, OSError):
+            body = None
+        if isinstance(body, dict) and "status" in body:
+            _evaluate_health(body, args, problems, facts)
+        else:
+            problems["healthz"] = f"/healthz returned HTTP {e.code}"
     except (urllib.error.URLError, OSError, ValueError) as e:
         problems["healthz"] = f"/healthz unreachable: {e}"
+    if (
+        "hf_api" in problems
+        and "healthz" in problems
+        and "unreachable" in (problems["hf_api"] + problems["healthz"])
+    ):
+        problems["healthz"] += " (HF is unreachable too: the probe host may be offline)"
 
     if args.e2e_dir:
         runs = [p for p in Path(args.e2e_dir).glob("*") if (p / "report.json").exists()]
@@ -114,32 +147,44 @@ def check(args, token, now=None):
 
 
 def update_state(state, problems, facts, confirm):
-    """Advance the per-problem counters; return the messages to send."""
-    messages = []
+    """Advance per-problem history; return (messages, keys alerted now).
+
+    A problem alerts once it was seen on ``confirm`` of the last
+    ``2 * confirm`` runs (so a flapping restart loop still alerts), and is
+    reported recovered after ``confirm`` clean runs in a row.
+    """
+    messages, alerted_now = [], []
     seen = state.setdefault("problems", {})
-    for key, message in problems.items():
-        entry = seen.setdefault(key, {"count": 0, "alerted": False})
-        entry["count"] += 1
-        entry["message"] = message
-        if entry["count"] >= confirm and not entry["alerted"]:
-            entry["alerted"] = True
-            messages.append(("ALERT", message))
-    for key in list(seen):
-        if key not in problems:
-            if seen[key].get("alerted"):
-                messages.append(("RECOVERED", f"Cleared: {seen[key]['message']}"))
+    for key in set(seen) | set(problems):
+        entry = seen.setdefault(key, {"history": [], "alerted": False})
+        entry.pop("count", None)  # state from an older version
+        present = key in problems
+        entry["history"] = (entry.get("history", []) + [present])[-2 * confirm :]
+        if present:
+            entry["message"] = problems[key]
+        if not entry["alerted"]:
+            if sum(entry["history"]) >= confirm:
+                entry["alerted"] = True
+                alerted_now.append(key)
+                messages.append(("ALERT", entry["message"]))
+            elif not any(entry["history"]):
+                del seen[key]
+        elif len(entry["history"]) >= confirm and not any(entry["history"][-confirm:]):
+            messages.append(("RECOVERED", f"Cleared: {entry['message']}"))
             del seen[key]
     commit = facts.get("commit")
     if commit and state.get("commit") and commit != state["commit"]:
         messages.append(("DEPLOYED", f"Now running {commit} (was {state['commit']})"))
     if commit:
         state["commit"] = commit
-    return messages
+    return messages, alerted_now
 
 
 def send(messages, facts, args):
     kinds = sorted({kind for kind, _ in messages})
-    subject = f"[mosaic-probe] {'/'.join(kinds)}: {messages[0][1][:90]}"
+    # Headers can't hold line breaks; HF error messages often have them.
+    first = " ".join(messages[0][1].split())
+    subject = f"[mosaic-probe] {'/'.join(kinds)}: {first[:90]}"
     body = "\n".join(f"{kind}: {text}" for kind, text in messages)
     body += f"\n\nSpace: {args.url}\nFacts: {json.dumps(facts)}\n"
     if not args.email:
@@ -164,7 +209,10 @@ def main(argv=None):
     )
     parser.add_argument("--sendmail", default="/usr/sbin/sendmail")
     parser.add_argument(
-        "--confirm", type=int, default=3, help="consecutive runs before alerting"
+        "--confirm",
+        type=int,
+        default=3,
+        help="alert when seen on this many of the last 2x runs",
     )
     parser.add_argument("--max-job-minutes", type=int, default=100)
     parser.add_argument("--e2e-dir", help="hf_e2e_out directory of the e2e check")
@@ -181,17 +229,34 @@ def main(argv=None):
         token = token_file.read_text().strip() if token_file.exists() else None
 
     state_path = Path(args.state_file)
-    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    try:
+        state = json.loads(state_path.read_text()) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            raise ValueError("not a JSON object")
+    except (ValueError, OSError) as e:
+        print(f"Ignoring unreadable state file {state_path}: {e}", file=sys.stderr)
+        state = {}
     problems, facts = check(args, token)
-    messages = update_state(state, problems, facts, args.confirm)
+    messages, alerted_now = update_state(state, problems, facts, args.confirm)
+    failed = None
     if messages:
-        send(messages, facts, args)
+        try:
+            send(messages, facts, args)
+        except Exception as e:  # pylint: disable=broad-except
+            failed = e
+            # Not sent: alert again next run (the state is still saved).
+            for key in alerted_now:
+                state["problems"][key]["alerted"] = False
     state["last_run"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     state["last_facts"] = facts
     state_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = state_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=1))
     os.replace(tmp, state_path)
+    if failed is not None:
+        print(f"Could not send the probe's email: {failed}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
