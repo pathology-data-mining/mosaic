@@ -1391,3 +1391,18 @@ def test_a_killed_session_is_not_counted_as_running(tmp_path):
     assert "App sessions: 2 (1 still running)" in report
     html = generate_html_report(tmp_path, date="2026-12-08")
     assert "2 (1 still running)" in html
+
+
+def test_failed_hf_download_exits_instead_of_reporting_nothing(capsys):
+    """A failed download (e.g. no HF_TOKEN) used to produce a report from an
+    empty folder: an email with headers only and "NO FAILURES"."""
+    import telemetry_report
+
+    with (
+        patch.object(telemetry_report, "download_from_hf", return_value=False),
+        patch.object(sys, "argv", ["telemetry_report.py", "--hf-repo", "org/repo"]),
+    ):
+        with pytest.raises(SystemExit) as exc:
+            telemetry_report.main()
+    assert exc.value.code == 1
+    assert "Failed to download telemetry data from org/repo" in capsys.readouterr().err
