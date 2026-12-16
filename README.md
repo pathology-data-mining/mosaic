@@ -7,7 +7,7 @@ sdk: docker
 pinned: false
 license: other
 license_name: msk-mosaic-terms-of-use
-license_link: https://raylim-mosaic.hf.space/terms
+license_link: https://huggingface.co/spaces/raylim/mosaic/blob/main/TERMS.md
 hf_oauth: true
 ---
 
@@ -15,7 +15,7 @@ hf_oauth: true
 
 Mosaic is a deep learning model designed for predicting cancer subtypes and biomarkers from Hematoxylin and Eosin (H&E) stained whole slide images (WSIs). This repository provides the code, pre-trained models, and instructions to use Mosaic for your own datasets.
 
-> **License and terms of use.** Mosaic is **not** open-source software. Its code, models and outputs are provided by Memorial Sloan Kettering Cancer Center under the [Terms of Use in LICENSE](LICENSE): academic research and non-commercial use only; not for diagnosis, treatment or patient care; no redistribution or commercial use without MSK's written permission. Do not submit personally identifiable or protected health information. Read [LICENSE](LICENSE) before using Mosaic.
+> **License and terms of use.** Mosaic is **not** open-source software. Its code, models and outputs are provided by Memorial Sloan Kettering Cancer Center under the [Terms of Use](TERMS.md): academic research and non-commercial use only; not for diagnosis, treatment or patient care; no redistribution or commercial use without MSK's written permission. Do not submit personally identifiable or protected health information. Read the [Terms of Use](TERMS.md) before using Mosaic.
 
 ## Table of Contents
 
@@ -871,7 +871,7 @@ For detailed information about the code structure and module organization, see [
 
 ## License
 
-Mosaic is provided by Memorial Sloan Kettering Cancer Center under the Terms of Use in [LICENSE](LICENSE); it is not open-source software. In short (the LICENSE text governs):
+Mosaic is provided by Memorial Sloan Kettering Cancer Center under the [Terms of Use](TERMS.md) (the governing text is [LICENSE](LICENSE)); it is not open-source software. In short (the LICENSE text governs):
 
 - Academic research and non-commercial use only. Commercial use, including use in a commercial product, service or setting, requires MSK's express written permission and a license.
 - Not for diagnosis, treatment, patient care, or reports in a medical, laboratory or hospital setting.
