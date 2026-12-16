@@ -93,6 +93,16 @@ def test_the_terms_of_use_are_visible_without_opening_anything(ui):
     assert "protected health information" in text
     link = notice.locator(f"a[href='{TERMS_URL}']")
     assert link.count() == 1 and link.get_attribute("target") == "_blank"
+    # Every link to the terms opens a new tab: a same-frame link would leave
+    # the app, losing the session and cancelling a running analysis.
+    ui.page.get_by_text("Documentation & Help").first.click()
+    ui.settle(800)
+    links = ui.page.locator("a[href$='terms']")
+    assert links.count() >= 2
+    for i in range(links.count()):
+        assert links.nth(i).get_attribute("target") == "_blank", links.nth(
+            i
+        ).get_attribute("href")
 
     ui.page.set_viewport_size({"width": 390, "height": 844})
     ui.settle(500)

@@ -75,7 +75,10 @@ current_dir = Path(__file__).parent.parent
 # The terms in LICENSE govern Mosaic (not an open-source license). Shown under
 # the title so users see them before uploading anything, and served readably at
 # /terms (HF's file viewer shows LICENSE as unwrapped, "highlighted" code).
-TERMS_URL = "/terms"
+# Relative, so it also works under a root path; the help uses the public URL
+# because Gradio's Markdown opens only external links in a new tab (a same-frame
+# link would leave the app and cancel a running analysis).
+TERMS_URL = "terms"
 TERMS_NOTICE = (
     "<b>Research use only.</b> Mosaic is for academic research and non-commercial "
     "use; it is not for diagnosis, treatment or patient care. Use of Mosaic, its "
@@ -101,12 +104,12 @@ def terms_html() -> str:
         # Web addresses and email addresses in the text become links.
         linked = re.sub(
             r"https?://[^\s<>()]+[^\s<>().,;]",
-            lambda m: f'<a href="{m.group(0)}">{m.group(0)}</a>',
+            lambda m: f'<a href="{html.escape(m.group(0))}">{m.group(0)}</a>',
             escaped,
         )
         linked = re.sub(
             r"(?<![/\w])[\w.+-]+@[\w-]+(\.[\w-]+)+",
-            lambda m: f'<a href="mailto:{m.group(0)}">{m.group(0)}</a>',
+            lambda m: f'<a href="mailto:{html.escape(m.group(0))}">{m.group(0)}</a>',
             linked,
         )
         return f"<p>{linked}</p>"
@@ -128,11 +131,11 @@ def terms_html() -> str:
   nav {{ margin-bottom: 1.5rem; }}
 </style></head>
 <body>
-<nav><a href="/">&larr; Back to Mosaic</a></nav>
+<nav><a href="./">&larr; Back to Mosaic</a></nav>
 <h1>{title}</h1>
 <p class="sub">These terms govern Mosaic, its models and its outputs.</p>
 {"".join(paragraph(p) for p in body)}
-<nav><a href="/">&larr; Back to Mosaic</a></nav>
+<nav><a href="./">&larr; Back to Mosaic</a></nav>
 </body></html>"""
 
 
@@ -479,7 +482,7 @@ slide3.tif,Metastatic,Male,Lung,LUAD,Biopsy,P2
 ## Important Limitations
 
 **Research Use Only:**
-This tool is for academic research and non-commercial use only and is not approved for clinical diagnosis. Its use, models and outputs are subject to the [MSK Terms of Use](/terms).
+This tool is for academic research and non-commercial use only and is not approved for clinical diagnosis. Its use, models and outputs are subject to the [MSK Terms of Use](https://raylim-mosaic.hf.space/terms).
 
 **Model Limitations:**
 - Predictions are probabilistic and may contain errors
