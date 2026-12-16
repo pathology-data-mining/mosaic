@@ -72,10 +72,27 @@ from mosaic.ui.pipeline import (  # noqa: F401
 
 current_dir = Path(__file__).parent.parent
 
+# The terms in LICENSE govern Mosaic (not an open-source license). Shown under
+# the title so users see them before uploading anything.
+TERMS_URL = "https://huggingface.co/spaces/raylim/mosaic/blob/main/LICENSE"
+TERMS_NOTICE = (
+    "**Research use only.** Mosaic is for academic research and non-commercial "
+    "use; it is not for diagnosis, treatment or patient care. Use of Mosaic, its "
+    f"models and its outputs is subject to the [MSK Terms of Use]({TERMS_URL}). "
+    "Do not upload slides containing personally identifiable or protected "
+    "health information."
+)
+
 
 # On phones the result tables squeezed their columns until values broke
 # mid-word; keep a readable width and let the table scroll sideways instead.
 _NARROW_CSS = """
+/* The terms notice under the title: visible, not shouting. */
+#terms-notice {
+    border-left: 4px solid var(--color-accent);
+    padding: 0.4em 0.9em;
+    background: var(--background-fill-secondary);
+}
 /* Per-slide settings: long file names used to wrap one letter per line in a
    squeezed Slide column, and Sample ID was pushed out of view. Names (and
    Sample IDs, which default to them) break anywhere and stop at two lines;
@@ -222,6 +239,7 @@ def launch_gradio(server_name, server_port, share):
         gr.Markdown(
             "Upload an H&E whole slide image in SVS or TIFF format, or fetch a slide directly from TCGA. The slide will be processed to infer cancer subtype and relevant biomarkers."
         )
+        gr.Markdown(TERMS_NOTICE, elem_id="terms-notice")
 
         # Comprehensive documentation section
         with gr.Accordion("📖 Documentation & Help", open=False):
@@ -399,7 +417,7 @@ slide3.tif,Metastatic,Male,Lung,LUAD,Biopsy,P2
 ## Important Limitations
 
 **Research Use Only:**
-This tool is for research purposes only and not approved for clinical diagnosis.
+This tool is for academic research and non-commercial use only and is not approved for clinical diagnosis. Its use, models and outputs are subject to the [MSK Terms of Use](https://huggingface.co/spaces/raylim/mosaic/blob/main/LICENSE).
 
 **Model Limitations:**
 - Predictions are probabilistic and may contain errors
