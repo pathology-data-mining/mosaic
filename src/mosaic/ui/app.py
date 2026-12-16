@@ -117,7 +117,7 @@ def terms_html() -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mosaic: {title}</title>
+<title>{title}</title>
 <style>
   :root {{ color-scheme: light dark; }}
   body {{ font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -125,15 +125,13 @@ def terms_html() -> str:
           color: #1f2937; background: #fff; }}
   @media (prefers-color-scheme: dark) {{
     body {{ color: #e5e7eb; background: #111827; }} a {{ color: #93c5fd; }} }}
-  h1 {{ font-size: 1.6rem; margin-bottom: 0.2rem; }}
-  .sub {{ color: #6b7280; margin-top: 0; }}
+  h1 {{ font-size: 1.6rem; }}
   p {{ margin: 0 0 1rem; }}
   nav {{ margin-bottom: 1.5rem; }}
 </style></head>
 <body>
 <nav><a href="./">&larr; Back to Mosaic</a></nav>
 <h1>{title}</h1>
-<p class="sub">These terms govern Mosaic, its models and its outputs.</p>
 {"".join(paragraph(p) for p in body)}
 <nav><a href="./">&larr; Back to Mosaic</a></nav>
 </body></html>"""

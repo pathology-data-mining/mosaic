@@ -57,3 +57,13 @@ def test_terms_md_has_all_of_license_verbatim():
     assert terms.startswith(f"# {title.strip()}\n")
     for paragraph in body:
         assert " ".join(paragraph.split()) in blocks, paragraph[:60]
+
+
+def test_the_terms_name_mosaic():
+    """The terms were copied from Paladin's and named Paladin throughout."""
+    text = (ROOT / "LICENSE").read_text()
+    assert text.startswith("Mosaic Terms of Use")
+    assert (
+        "Paladin" not in text and "github.com/pathology-data-mining/paladin" not in text
+    )
+    assert "https://huggingface.co/spaces/raylim/mosaic" in text
