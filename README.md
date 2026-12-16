@@ -5,13 +5,17 @@ colorFrom: blue
 colorTo: purple
 sdk: docker
 pinned: false
-license: apache-2.0
+license: other
+license_name: msk-mosaic-terms-of-use
+license_link: LICENSE
 hf_oauth: true
 ---
 
 # Mosaic: H&E Whole Slide Image Cancer Subtype and Biomarker Inference
 
 Mosaic is a deep learning model designed for predicting cancer subtypes and biomarkers from Hematoxylin and Eosin (H&E) stained whole slide images (WSIs). This repository provides the code, pre-trained models, and instructions to use Mosaic for your own datasets.
+
+> **License and terms of use.** Mosaic is **not** open-source software. Its code, models and outputs are provided by Memorial Sloan Kettering Cancer Center under the [Terms of Use in LICENSE](LICENSE): academic research and non-commercial use only; not for diagnosis, treatment or patient care; no redistribution or commercial use without MSK's written permission. Do not submit personally identifiable or protected health information. Read [LICENSE](LICENSE) before using Mosaic.
 
 ## Table of Contents
 
@@ -867,4 +871,9 @@ For detailed information about the code structure and module organization, see [
 
 ## License
 
-This project is licensed under the terms specified in the LICENSE file.
+Mosaic is provided by Memorial Sloan Kettering Cancer Center under the Terms of Use in [LICENSE](LICENSE); it is not open-source software. In short (the LICENSE text governs):
+
+- Academic research and non-commercial use only. Commercial use, including use in a commercial product, service or setting, requires MSK's express written permission and a license.
+- Not for diagnosis, treatment, patient care, or reports in a medical, laboratory or hospital setting.
+- No redistribution or sharing of the content with third parties, for any purpose, and no publication of the content or of results obtained with it, without MSK's express written permission; no copies, modifications or derivative works for any commercial purpose.
+- Do not submit personally identifiable information (PII) or protected health information (PHI).

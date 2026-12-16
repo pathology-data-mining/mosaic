@@ -80,3 +80,19 @@ def test_help_explains_samples_and_the_settings_csv(ui):
     # H-optimus-0 is an image-only pathology model, not a vision-language one
     assert "Vision-language" not in help_text
     assert "Pathology foundation model" in help_text
+
+
+def test_the_terms_of_use_are_visible_without_opening_anything(ui):
+    """The terms govern every upload; they were only in the collapsed help."""
+    from mosaic.ui.app import TERMS_URL
+
+    notice = ui.page.locator("#terms-notice")
+    assert notice.is_visible()
+    text = notice.inner_text()
+    assert "Research use only" in text and "non-commercial" in text
+    assert "protected health information" in text
+    assert notice.locator(f"a[href='{TERMS_URL}']").count() == 1
+
+    ui.page.set_viewport_size({"width": 390, "height": 844})
+    ui.settle(500)
+    assert notice.is_visible()
