@@ -91,8 +91,35 @@ def test_the_terms_of_use_are_visible_without_opening_anything(ui):
     text = notice.inner_text()
     assert "Research use only" in text and "non-commercial" in text
     assert "protected health information" in text
-    assert notice.locator(f"a[href='{TERMS_URL}']").count() == 1
+    link = notice.locator(f"a[href='{TERMS_URL}']")
+    assert link.count() == 1 and link.get_attribute("target") == "_blank"
+    # Every link to the terms opens a new tab: a same-frame link would leave
+    # the app, losing the session and cancelling a running analysis.
+    ui.page.get_by_text("Documentation & Help").first.click()
+    ui.settle(800)
+    links = ui.page.locator("a[href$='terms']")
+    assert links.count() >= 2
+    for i in range(links.count()):
+        assert links.nth(i).get_attribute("target") == "_blank", links.nth(
+            i
+        ).get_attribute("href")
 
     ui.page.set_viewport_size({"width": 390, "height": 844})
     ui.settle(500)
     assert notice.is_visible()
+
+
+def test_the_terms_page_is_readable(ui):
+    """The notice links to /terms, a page rendered from LICENSE, not HF's
+    unwrapped raw-file view."""
+    page = ui.page.context.new_page()
+    response = page.goto(f"{ui.url}/terms")
+    assert response.status == 200
+    assert page.locator("h1").inner_text().strip().endswith("Terms of Use")
+    assert page.locator("p").count() > 10
+    # paragraphs wrap: nothing wider than the window
+    assert (
+        page.evaluate("document.documentElement.scrollWidth")
+        <= page.viewport_size["width"]
+    )
+    page.close()

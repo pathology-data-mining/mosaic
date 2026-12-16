@@ -26,6 +26,8 @@ LABEL org.opencontainers.image.version=$IMAGE_TAG
 COPY pyproject.toml uv.lock README.md ./
 COPY .git/ ./.git/
 COPY src/ ./src/
+# Served at /terms (the terms of use)
+COPY LICENSE ./
 # COPY of a directory copies its contents, so metadata/ needs its own line.
 COPY data/*.csv ./data/
 COPY data/metadata/ ./data/metadata/

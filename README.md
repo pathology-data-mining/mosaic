@@ -7,7 +7,7 @@ sdk: docker
 pinned: false
 license: other
 license_name: msk-mosaic-terms-of-use
-license_link: LICENSE
+license_link: https://raylim-mosaic.hf.space/terms
 hf_oauth: true
 ---
 

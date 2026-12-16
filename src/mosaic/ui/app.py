@@ -73,15 +73,70 @@ from mosaic.ui.pipeline import (  # noqa: F401
 current_dir = Path(__file__).parent.parent
 
 # The terms in LICENSE govern Mosaic (not an open-source license). Shown under
-# the title so users see them before uploading anything.
-TERMS_URL = "https://huggingface.co/spaces/raylim/mosaic/blob/main/LICENSE"
+# the title so users see them before uploading anything, and served readably at
+# /terms (HF's file viewer shows LICENSE as unwrapped, "highlighted" code).
+# Relative, so it also works under a root path; the help uses the public URL
+# because Gradio's Markdown opens only external links in a new tab (a same-frame
+# link would leave the app and cancel a running analysis).
+TERMS_URL = "terms"
 TERMS_NOTICE = (
-    "**Research use only.** Mosaic is for academic research and non-commercial "
+    "<b>Research use only.</b> Mosaic is for academic research and non-commercial "
     "use; it is not for diagnosis, treatment or patient care. Use of Mosaic, its "
-    f"models and its outputs is subject to the [MSK Terms of Use]({TERMS_URL}). "
+    "models and its outputs is subject to the "
+    f'<a href="{TERMS_URL}" target="_blank" rel="noopener">MSK Terms of Use</a>. '
     "Do not upload slides containing personally identifiable or protected "
     "health information."
 )
+LICENSE_PATH = Path(__file__).resolve().parents[3] / "LICENSE"
+
+
+def terms_html() -> str:
+    """LICENSE as a readable page: its text verbatim, in paragraphs."""
+    import html
+    import re
+
+    text = LICENSE_PATH.read_text(encoding="utf-8")
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    title, body = html.escape(paragraphs[0]), paragraphs[1:]
+
+    def paragraph(p):
+        escaped = html.escape(p, quote=False).replace("\n", "<br>")
+        # Web addresses and email addresses in the text become links.
+        linked = re.sub(
+            r"https?://[^\s<>()]+[^\s<>().,;]",
+            lambda m: f'<a href="{html.escape(m.group(0))}">{m.group(0)}</a>',
+            escaped,
+        )
+        linked = re.sub(
+            r"(?<![/\w])[\w.+-]+@[\w-]+(\.[\w-]+)+",
+            lambda m: f'<a href="mailto:{html.escape(m.group(0))}">{m.group(0)}</a>',
+            linked,
+        )
+        return f"<p>{linked}</p>"
+
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic: {title}</title>
+<style>
+  :root {{ color-scheme: light dark; }}
+  body {{ font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+          max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem;
+          color: #1f2937; background: #fff; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ color: #e5e7eb; background: #111827; }} a {{ color: #93c5fd; }} }}
+  h1 {{ font-size: 1.6rem; margin-bottom: 0.2rem; }}
+  .sub {{ color: #6b7280; margin-top: 0; }}
+  p {{ margin: 0 0 1rem; }}
+  nav {{ margin-bottom: 1.5rem; }}
+</style></head>
+<body>
+<nav><a href="./">&larr; Back to Mosaic</a></nav>
+<h1>{title}</h1>
+<p class="sub">These terms govern Mosaic, its models and its outputs.</p>
+{"".join(paragraph(p) for p in body)}
+<nav><a href="./">&larr; Back to Mosaic</a></nav>
+</body></html>"""
 
 
 # On phones the result tables squeezed their columns until values broke
@@ -140,6 +195,13 @@ def fetched_slide_matches(tcga_id, slide_path) -> bool:
 TCGA_FETCH_CONCURRENCY = int(os.environ.get("MOSAIC_TCGA_FETCH_CONCURRENCY", "4"))
 
 
+async def _terms(_request):
+    """The terms of use (LICENSE) as a readable page."""
+    from starlette.responses import HTMLResponse
+
+    return HTMLResponse(terms_html())
+
+
 async def _healthz(_request):
     """Liveness for monitors: 503 once the app is in an unrecoverable state."""
     from starlette.responses import JSONResponse
@@ -170,7 +232,10 @@ async def _app_lifespan(app):
     """
     from starlette.routing import Route
 
-    app.routes[:0] = [Route("/healthz", _healthz, methods=["GET"])]
+    app.routes[:0] = [
+        Route("/healthz", _healthz, methods=["GET"]),
+        Route("/terms", _terms, methods=["GET"]),
+    ]
     if IS_HF_SPACES:
         from mosaic.ui.oauth import create_oauth_lifespan
 
@@ -239,7 +304,7 @@ def launch_gradio(server_name, server_port, share):
         gr.Markdown(
             "Upload an H&E whole slide image in SVS or TIFF format, or fetch a slide directly from TCGA. The slide will be processed to infer cancer subtype and relevant biomarkers."
         )
-        gr.Markdown(TERMS_NOTICE, elem_id="terms-notice")
+        gr.HTML(TERMS_NOTICE, elem_id="terms-notice")
 
         # Comprehensive documentation section
         with gr.Accordion("📖 Documentation & Help", open=False):
@@ -417,7 +482,7 @@ slide3.tif,Metastatic,Male,Lung,LUAD,Biopsy,P2
 ## Important Limitations
 
 **Research Use Only:**
-This tool is for academic research and non-commercial use only and is not approved for clinical diagnosis. Its use, models and outputs are subject to the [MSK Terms of Use](https://huggingface.co/spaces/raylim/mosaic/blob/main/LICENSE).
+This tool is for academic research and non-commercial use only and is not approved for clinical diagnosis. Its use, models and outputs are subject to the [MSK Terms of Use](https://raylim-mosaic.hf.space/terms).
 
 **Model Limitations:**
 - Predictions are probabilistic and may contain errors
