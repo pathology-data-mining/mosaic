@@ -1809,3 +1809,19 @@ def test_a_flaky_gdc_connection_is_retried_for_about_15_seconds():
         pytest.raises(GDCNetworkError, match="after 5 attempts"),
     ):
         _make_request_with_retry("GET", "https://gdc/data/x")
+
+
+def test_timeouts_still_give_up_after_three_tries():
+    """Each timeout can take DOWNLOAD_TIMEOUT (300 s); 5 would hold a fetch ~25 min."""
+    import requests
+
+    from mosaic.tcga import GDCNetworkError, _make_request_with_retry
+
+    timeout = requests.exceptions.Timeout("read timed out")
+    with (
+        patch("mosaic.tcga.requests.get", side_effect=[timeout] * 5) as get,
+        patch("mosaic.tcga.time.sleep"),
+        pytest.raises(GDCNetworkError, match="timeout after 3 attempts"),
+    ):
+        _make_request_with_retry("GET", "https://gdc/data/x")
+    assert get.call_count == 3
