@@ -216,14 +216,23 @@ def stage_tcga_fetch(page, args) -> dict:
     page.get_by_label("TCGA Slide ID").fill(args.tcga_barcode)
     page.get_by_role("button", name="Fetch Slide").click()
 
+    # Wait for the fetched status, but stop at an error toast: a failed fetch
+    # (e.g. GDC resetting connections) shows one and never shows the status.
     status = page.get_by_label("Fetch Status")
-    status.wait_for(state="visible", timeout=TCGA_FETCH_TIMEOUT_MS)
-    page.wait_for_function(
-        "el => el.value && el.value.includes('Slide fetched')",
-        arg=status.element_handle(),
-        timeout=TCGA_FETCH_TIMEOUT_MS,
+    errors = page.locator(".toast-body.error")
+    deadline = time.monotonic() + TCGA_FETCH_TIMEOUT_MS / 1000
+    while time.monotonic() < deadline:
+        if errors.count():
+            message = " ".join(errors.first.inner_text().split())
+            category = "external_gdc" if "GDC" in message else "app"
+            raise StageFailure(f"fetch failed: {message}", category)
+        if status.count() and "Slide fetched" in (status.input_value() or ""):
+            return {"status": status.input_value()}
+        page.wait_for_timeout(1000)
+    raise StageFailure(
+        f"no fetched status or error after {TCGA_FETCH_TIMEOUT_MS // 60_000} min",
+        "unclassified",
     )
-    return {"status": status.input_value()}
 
 
 def stage_download(args) -> dict:
@@ -233,17 +242,26 @@ def stage_download(args) -> dict:
         return {"path": str(dest), "cached": True, "mb": dest.stat().st_size / 1e6}
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part")
-    try:
-        with (
-            urllib.request.urlopen(
-                f"{GDC_DATA_ENDPOINT}/{args.tcga_uuid}", timeout=120
-            ) as resp,
-            tmp.open("wb") as fh,
-        ):
-            while chunk := resp.read(1 << 20):
-                fh.write(chunk)
-    except (urllib.error.URLError, OSError) as exc:
-        raise StageFailure(f"GDC download failed: {exc}", "external_gdc")
+    # GDC sometimes resets many connections for hours; retry like the app does.
+    for attempt, wait in enumerate([1, 2, 4, 8, None], start=1):
+        try:
+            with (
+                urllib.request.urlopen(
+                    f"{GDC_DATA_ENDPOINT}/{args.tcga_uuid}", timeout=120
+                ) as resp,
+                tmp.open("wb") as fh,
+            ):
+                while chunk := resp.read(1 << 20):
+                    fh.write(chunk)
+            break
+        except (urllib.error.URLError, OSError) as exc:
+            if wait is None:
+                raise StageFailure(
+                    f"GDC download failed after {attempt} attempts: {exc}",
+                    "external_gdc",
+                ) from exc
+            print(f"  GDC download failed ({exc}); retrying in {wait}s", flush=True)
+            time.sleep(wait)
     tmp.rename(dest)
     return {"path": str(dest), "cached": False, "mb": dest.stat().st_size / 1e6}
 

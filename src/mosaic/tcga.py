@@ -41,9 +41,13 @@ UUID_PATTERN = re.compile(
 TCGA_BARCODE_PATTERN = re.compile(r"^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}(-\S+)?$")
 
 # Retry settings for network requests
-# MAX_RETRIES=3: Balance between reliability and responsiveness for transient failures
-# INITIAL_BACKOFF_SECONDS=1: Start with 1s, doubles on each retry (1s, 2s, 4s)
-MAX_RETRIES = 3
+# MAX_RETRIES=5 with INITIAL_BACKOFF_SECONDS=1, doubling: waits 1, 2, 4 and 8 s
+# (15 s in all). GDC sometimes resets about half of its download connections
+# for hours (2026-12-19); three tries within 3 s then failed about 1 fetch in 8.
+MAX_RETRIES = 5
+# A timeout can take DOWNLOAD_TIMEOUT (300 s) each time, so timeouts keep the
+# earlier 3 tries; the extra tries are for fast failures (resets, 5xx).
+TIMEOUT_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1
 
 # Network timeout settings (in seconds)
@@ -182,6 +186,7 @@ def _make_request_with_retry(
         timeout = DOWNLOAD_TIMEOUT if stream else API_TIMEOUT
 
     backoff = INITIAL_BACKOFF_SECONDS
+    timeouts = 0
 
     for attempt in range(MAX_RETRIES):
         try:
@@ -228,7 +233,8 @@ def _make_request_with_retry(
             return response
 
         except requests.exceptions.Timeout:
-            if attempt < MAX_RETRIES - 1:
+            timeouts += 1
+            if timeouts < TIMEOUT_RETRIES and attempt < MAX_RETRIES - 1:
                 logger.warning(
                     f"Request timeout, retrying in {backoff}s "
                     f"(attempt {attempt + 1}/{MAX_RETRIES})"
@@ -236,7 +242,7 @@ def _make_request_with_retry(
                 time.sleep(backoff)
                 backoff *= 2
                 continue
-            raise GDCNetworkError(f"Request timeout after {MAX_RETRIES} attempts")
+            raise GDCNetworkError(f"Request timeout after {attempt + 1} attempts")
 
         except requests.exceptions.ConnectionError as e:
             if attempt < MAX_RETRIES - 1:

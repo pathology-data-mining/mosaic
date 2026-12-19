@@ -53,6 +53,7 @@ from mosaic.tcga import (
     GDCInvalidIDError,
     GDCNotFoundError,
     GDCAccessDeniedError,
+    GDCNetworkError,
 )
 
 # Pipeline module owns globals (cancer subtype maps, model-download state).
@@ -1147,6 +1148,12 @@ This tool is for academic research and non-commercial use only and is not approv
                 raise gr.Error(str(e))
             except GDCAccessDeniedError as e:
                 raise gr.Error(str(e))
+            except GDCNetworkError as e:
+                raise gr.Error(
+                    "Could not download the slide from the GDC (the TCGA data "
+                    f"server): {e}. The GDC may be having trouble; try again in "
+                    "a few minutes."
+                )
             except GDCError as e:
                 raise gr.Error(f"Error fetching slide: {e}")
             except Exception as e:
