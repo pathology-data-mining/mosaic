@@ -41,9 +41,10 @@ UUID_PATTERN = re.compile(
 TCGA_BARCODE_PATTERN = re.compile(r"^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}(-\S+)?$")
 
 # Retry settings for network requests
-# MAX_RETRIES=3: Balance between reliability and responsiveness for transient failures
-# INITIAL_BACKOFF_SECONDS=1: Start with 1s, doubles on each retry (1s, 2s, 4s)
-MAX_RETRIES = 3
+# MAX_RETRIES=5 with INITIAL_BACKOFF_SECONDS=1, doubling: waits 1, 2, 4 and 8 s
+# (15 s in all). GDC sometimes resets about half of its download connections
+# for hours (2026-12-19); three tries within 3 s then failed about 1 fetch in 8.
+MAX_RETRIES = 5
 INITIAL_BACKOFF_SECONDS = 1
 
 # Network timeout settings (in seconds)

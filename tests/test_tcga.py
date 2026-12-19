@@ -1784,3 +1784,28 @@ def test_download_progress_is_throttled(tmp_path, monkeypatch):
     assert len(calls) <= 5  # not 1000
     assert calls[-1] == (10_000, 10_000)  # final update always sent
     assert response.iter_content.call_args.kwargs["chunk_size"] >= 1024 * 1024
+
+
+def test_a_flaky_gdc_connection_is_retried_for_about_15_seconds():
+    """GDC reset about half its download connections on 2026-12-19; three
+    tries within 3 s failed a user's fetch."""
+    import requests
+
+    from mosaic.tcga import GDCNetworkError, _make_request_with_retry
+
+    reset = requests.exceptions.ConnectionError("Remote end closed connection")
+    ok = MagicMock(status_code=200)
+    with (
+        patch("mosaic.tcga.requests.get", side_effect=[reset] * 4 + [ok]) as get,
+        patch("mosaic.tcga.time.sleep") as sleep,
+    ):
+        assert _make_request_with_retry("GET", "https://gdc/data/x") is ok
+    assert get.call_count == 5
+    assert [c.args[0] for c in sleep.call_args_list] == [1, 2, 4, 8]
+
+    with (
+        patch("mosaic.tcga.requests.get", side_effect=[reset] * 5),
+        patch("mosaic.tcga.time.sleep"),
+        pytest.raises(GDCNetworkError, match="after 5 attempts"),
+    ):
+        _make_request_with_retry("GET", "https://gdc/data/x")

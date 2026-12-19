@@ -190,3 +190,27 @@ def test_enter_after_a_slow_button_fetch_gets_the_last_slide(ui):
         ui.settle(2_000)
     assert ui.id_box().input_value() == BLCA
     assert ui.settings()["Cancer Subtype"] == "Bladder Urothelial Carcinoma (BLCA)"
+
+
+def test_a_gdc_outage_says_so_and_the_space_check_reports_it(ui):
+    """2026-12-19: GDC reset the Space's downloads; the scheduled check
+    waited 10 min for a status that never came and called it unclassified."""
+    import sys
+    from argparse import Namespace
+    from pathlib import Path
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import hf_space_e2e  # pylint: disable=import-outside-toplevel
+
+    ui.fakes.gdc_down = True
+    ui.tcga_mode()
+    ui.fetch(LUAD)
+    ui.wait_toast("Could not download the slide from the GDC")
+
+    args = Namespace(url=ui.url, tcga_barcode=LUAD)
+    with pytest.raises(hf_space_e2e.StageFailure) as failure:
+        hf_space_e2e.stage_tcga_fetch(ui.page, args)
+    assert failure.value.category == "external_gdc"
+    assert "try again in a few minutes" in str(failure.value)

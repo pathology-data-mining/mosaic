@@ -94,6 +94,7 @@ class Fakes:
         self.fetches = []
         self.aggregated = []
         self._held = set()  # barcodes (or "*") whose fetch is held
+        self.gdc_down = False  # fetches fail as when GDC resets connections
 
     @contextmanager
     def hold_fetches(self, *barcodes):
@@ -139,6 +140,12 @@ class Fakes:
     def fetch_slide(self, tcga_id, progress_callback=None, **_):
         barcode = self._barcode(tcga_id)
         file_uuid = TCGA_UUIDS[barcode]
+        if self.gdc_down:
+            from mosaic.tcga import GDCNetworkError
+
+            raise GDCNetworkError(
+                "Connection error after 5 attempts: Remote end closed connection"
+            )
         self.fetches.append(barcode)
         deadline = time.monotonic() + 60
         while (
