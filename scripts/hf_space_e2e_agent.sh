@@ -31,6 +31,10 @@
 #                 read from ~/.cache/huggingface/token if unset
 #   JIRA_*        Credentials for the mcp-atlassian server, if it reads them
 #                 from the environment
+#   CLAUDE_CODE_OAUTH_TOKEN  Long-lived token from `claude setup-token`
+#                 (recommended): the saved login can expire between runs
+#                 ("OAuth session expired", 2026-12-16), and the agent
+#                 then never runs
 #   E2E_IMAGE     Apptainer image to run the check in (optional; default
 #                 ~/.cache/mosaic-hf-e2e/mosaic-hf-e2e-playwright-1.58.0.sif)
 #
@@ -103,6 +107,13 @@ ALLOWED_TOOLS=(
     "mcp__atlassian__jira_create_issue"
     "mcp__atlassian__jira_add_comment"
 )
+
+# mcp-atlassian starts through uvx; give it longer than the default to connect
+# (it timed out on 2026-12-19 and the failure went unreported).
+export MCP_TIMEOUT="${MCP_TIMEOUT:-120000}"
+if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
+    echo "CLAUDE_CODE_OAUTH_TOKEN is unset; using the saved Claude login" >&2
+fi
 
 env -u HF_TOKEN claude -p "$(<scripts/hf_space_e2e_agent_prompt.md)" \
     --model "${CLAUDE_MODEL:-claude-sonnet-5}" \
